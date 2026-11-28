@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Hotseat command line, and the Steam launch wrapper.
+
+As a wrapper, set a game's launch options to:
+
+    ~/homebrew/plugins/Hotseat/bin/hotseat run -- %command%
+
+It swaps in the active profile's saves before the game starts (when the Decky picker didn't
+already), and backs up the session after the game exits. It covers launches the Decky frontend
+can't intercept, such as desktop mode.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "py_modules"))
+
+from hotseat.engine import Engine  # noqa: E402 -- needs the sys.path entry above
+from hotseat.errors import HotseatError  # noqa: E402
+
+SESSION_END_WAIT_SECONDS = 90
+SESSION_END_POLL_SECONDS = 2
+EXIT_HOTSEAT_ERROR = 2
+
+
+def _print(result: object) -> None:
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+def _app_id_from_env() -> str:
+    app_id = os.environ.get("SteamAppId") or os.environ.get("SteamGameId")
+    if not app_id:
+        raise SystemExit("hotseat run: no SteamAppId in the environment; use it from Steam launch options.")
+    return app_id
+
+
+def cmd_run(engine: Engine, args: argparse.Namespace) -> int:
+    command = [part for part in args.command if part != "--"] if args.command else []
+    if not command:
+        raise SystemExit("hotseat run: nothing to run. Usage: hotseat run -- %command%")
+    app_id = _app_id_from_env()
+    profile = engine.overview()["active_profile"]
+    try:
+        engine.prepare_launch(app_id, str(profile))
+    except HotseatError as error:
+        # Not launching keeps one person's session out of another's save.
+        print(f"hotseat: not launching: {error}", file=sys.stderr)
+        return EXIT_HOTSEAT_ERROR
+    code = subprocess.call(command)
+    deadline = time.monotonic() + SESSION_END_WAIT_SECONDS
+    while engine.is_running(app_id) and time.monotonic() < deadline:
+        time.sleep(SESSION_END_POLL_SECONDS)
+    try:
+        engine.session_ended(app_id)
+    except HotseatError as error:
+        print(f"hotseat: end-of-session backup skipped: {error}", file=sys.stderr)
+    return code
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="hotseat", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="action", required=True)
+    sub.add_parser("status", help="profiles and managed games, as JSON")
+    run = sub.add_parser("run", help="launch wrapper: hotseat run -- %%command%%")
+    run.add_argument("command", nargs=argparse.REMAINDER)
+    use = sub.add_parser("use", help="set who plays next")
+    use.add_argument("profile")
+    add = sub.add_parser("add-profile")
+    add.add_argument("name")
+    manage = sub.add_parser("manage", help="confirm a game's save folders; the files on disk belong to --owner")
+    manage.add_argument("app_id")
+    manage.add_argument("paths", nargs="+")
+    manage.add_argument("--owner", required=True)
+    discover = sub.add_parser("discover", help="find candidate save folders")
+    discover.add_argument("app_id")
+    discover.add_argument("source", choices=["ludusavi", "agent", "session"])
+    backup = sub.add_parser("backup", help="back up a game's saves now")
+    backup.add_argument("app_id")
+    history = sub.add_parser("history")
+    history.add_argument("app_id")
+    history.add_argument("profile")
+    restore = sub.add_parser("restore", help="roll a profile back to a restore point")
+    restore.add_argument("app_id")
+    restore.add_argument("profile")
+    restore.add_argument("commit")
+    args = parser.parse_args()
+
+    engine = Engine(home=Path.home())
+    if args.action == "run":
+        return cmd_run(engine, args)
+    actions = {
+        "status": lambda: engine.overview(),
+        "use": lambda: engine.set_active_profile(args.profile),
+        "add-profile": lambda: engine.add_profile(args.name),
+        "manage": lambda: engine.confirm_roots(args.app_id, args.paths, args.owner),
+        "discover": lambda: engine.discover(args.app_id, args.source),
+        "backup": lambda: engine.snapshot_now(args.app_id),
+        "history": lambda: engine.history(args.app_id, args.profile),
+        "restore": lambda: engine.restore(args.app_id, args.profile, args.commit),
+    }
+    try:
+        _print(actions[args.action]())
+    except HotseatError as error:
+        print(f"hotseat: {error.name}: {error}", file=sys.stderr)
+        return EXIT_HOTSEAT_ERROR
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
