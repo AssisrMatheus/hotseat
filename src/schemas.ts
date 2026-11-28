@@ -1,0 +1,84 @@
+// Shapes of every backend reply. The frontend never trusts an RPC result without parsing it
+// (AGENTS.md → TypeScript, Rule). Kept free of Decky imports so tests can load it.
+import { z } from 'zod';
+
+export const ApiErrorSchema = z.object({
+  error: z.string(),
+  message: z.string()
+});
+export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+const ok = <T extends z.ZodRawShape>(shape: T) =>
+  z.object({ ok: z.literal(true), ...shape });
+
+export const ProfileSchema = z.object({
+  color: z.string(),
+  id: z.string(),
+  name: z.string()
+});
+export type Profile = z.infer<typeof ProfileSchema>;
+
+export const CandidateSchema = z.object({
+  note: z.string(),
+  path: z.string(),
+  source: z.string()
+});
+export type Candidate = z.infer<typeof CandidateSchema>;
+
+export const GameSchema = z.object({
+  candidates: z.array(CandidateSchema),
+  managed: z.boolean(),
+  name: z.string(),
+  on_disk: z.string().nullable(),
+  roots: z.array(z.string())
+});
+export type Game = z.infer<typeof GameSchema>;
+
+export const AGENT_CHOICES = ['auto', 'claude', 'codex'] as const;
+export const AgentChoiceSchema = z.enum(AGENT_CHOICES);
+export type AgentChoice = z.infer<typeof AgentChoiceSchema>;
+
+export const OverviewSchema = ok({
+  active_profile: z.string(),
+  agents: z.array(z.string()),
+  games: z.record(z.string(), GameSchema),
+  ludusavi: z.boolean(),
+  profiles: z.array(ProfileSchema),
+  settings: z.object({ agent: AgentChoiceSchema })
+});
+export type Overview = z.infer<typeof OverviewSchema>;
+
+export const OkSchema = ok({});
+export const AddProfileSchema = ok({ profile: ProfileSchema });
+export const LaunchSchema = ok({ managed: z.boolean(), swapped: z.boolean() });
+export const SessionSchema = ok({
+  candidates: z.number(),
+  commit: z.string().nullable(),
+  managed: z.boolean()
+});
+export const CommitSchema = ok({ commit: z.string().nullable() });
+export const DiscoverSchema = ok({ added: z.number() });
+export const WidenSchema = ok({ path: z.string() });
+export const HistorySchema = ok({
+  points: z.array(
+    z.object({ commit: z.string(), message: z.string(), timestamp: z.number() })
+  )
+});
+export type RestorePoint = z.infer<typeof HistorySchema>['points'][number];
+
+/** Parse a backend reply: the success shape, else the error shape, else an InvalidResponse error. */
+export const parseReply = <S extends z.ZodType>(
+  schema: S,
+  raw: unknown
+): ApiError | z.infer<S> => {
+  const success = schema.safeParse(raw);
+  if (success.success) return success.data;
+  const failure = ApiErrorSchema.safeParse(raw);
+  if (failure.success) return failure.data;
+  return { error: 'InvalidResponse', message: success.error.message };
+};
+
+/** Errors are values without an `ok` key; narrow by its presence (AGENTS.md → Errors are values). */
+export const isOk = <T extends object>(
+  reply: ApiError | T
+): reply is Exclude<T, ApiError> => 'ok' in reply;

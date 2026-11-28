@@ -9,6 +9,6 @@ tell the user which one and why, before writing code. A new invariant is added o
 owner's confirmation; a reversed one is marked `Retired` with the date and what replaced it, and its
 text stays.
 
-| File | Domain |
-| --- | --- |
+| File                               | Domain                                             |
+| ---------------------------------- | -------------------------------------------------- |
 | [`save-safety.md`](save-safety.md) | Copying, moving, deleting and restoring save files |
