@@ -1,0 +1,165 @@
+"""Hotseat's own state: profiles, managed games, and who owns the files on disk.
+
+One JSON file under the data folder, written atomically (temp file, fsync, rename) with the
+previous version kept as `state.json.bak`. Every read-modify-write holds an exclusive file lock,
+because the Decky backend and the launch wrapper are separate processes that both swap saves.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import fcntl
+import json
+import os
+import re
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import TypedDict
+
+from .errors import InvalidProfileError, StateLockedError
+
+STATE_VERSION = 1
+LOCK_TIMEOUT_SECONDS = 30.0
+LOCK_POLL_SECONDS = 0.1
+PROFILE_NAME_MAX_LENGTH = 32
+DEFAULT_PROFILE_NAME = "Player 1"
+# Avatar colours for the "Who's playing?" picker, handed out in order as profiles are created.
+PROFILE_COLORS = ("#e5484d", "#3e63dd", "#30a46c", "#f76b15", "#8e4ec6", "#12a594", "#d6409f", "#ffb224")
+# Profile ids name folders in the vault; these would collide with Hotseat's own files there.
+RESERVED_PROFILE_IDS = frozenset({"unassigned", "roots", "git"})
+
+
+class Profile(TypedDict):
+    id: str
+    name: str
+    color: str
+
+
+class Candidate(TypedDict):
+    path: str
+    source: str
+    note: str
+
+
+class Game(TypedDict):
+    name: str
+    roots: list[str]
+    candidates: list[Candidate]
+    on_disk: str | None
+
+
+class Settings(TypedDict):
+    agent: str
+
+
+class State(TypedDict):
+    version: int
+    profiles: list[Profile]
+    active_profile: str
+    games: dict[str, Game]
+    settings: Settings
+
+
+def default_state() -> State:
+    first = Profile(id=slugify(DEFAULT_PROFILE_NAME), name=DEFAULT_PROFILE_NAME, color=PROFILE_COLORS[0])
+    return State(
+        version=STATE_VERSION,
+        profiles=[first],
+        active_profile=first["id"],
+        games={},
+        settings=Settings(agent="auto"),
+    )
+
+
+def new_game(name: str) -> Game:
+    return Game(name=name, roots=[], candidates=[], on_disk=None)
+
+
+def slugify(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return slug or "profile"
+
+
+def validate_profile_name(name: str) -> str:
+    cleaned = " ".join(name.split())
+    if not cleaned:
+        raise InvalidProfileError("A profile needs a name.")
+    if len(cleaned) > PROFILE_NAME_MAX_LENGTH:
+        raise InvalidProfileError(f"Profile names are at most {PROFILE_NAME_MAX_LENGTH} characters.")
+    return cleaned
+
+
+def next_color(state: State) -> str:
+    return PROFILE_COLORS[len(state["profiles"]) % len(PROFILE_COLORS)]
+
+
+def unique_profile_id(state: State, name: str) -> str:
+    base = slugify(name)
+    if base in RESERVED_PROFILE_IDS:
+        base = f"{base}-profile"
+    taken = {profile["id"] for profile in state["profiles"]}
+    candidate = base
+    suffix = 2
+    while candidate in taken:
+        candidate = f"{base}-{suffix}"
+        suffix += 1
+    return candidate
+
+
+class StateStore:
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+        self.path = data_dir / "state.json"
+        self.backup_path = data_dir / "state.json.bak"
+        self.lock_path = data_dir / "lock"
+
+    def read(self) -> State:
+        if not self.path.exists():
+            return default_state()
+        with self.path.open("r", encoding="utf-8") as handle:
+            loaded: State = json.load(handle)
+        return loaded
+
+    def write(self, state: State) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        temporary = self.path.with_suffix(".json.tmp")
+        with temporary.open("w", encoding="utf-8") as handle:
+            json.dump(state, handle, indent=2, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if self.path.exists():
+            os.replace(self.path, self.backup_path)
+        os.replace(temporary, self.path)
+
+    @contextlib.contextmanager
+    def locked(self) -> Iterator[None]:
+        """Exclusive lock across processes. Not re-entrant: take it once, at the operation's edge."""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        with self.lock_path.open("a") as handle:
+            deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as error:
+                    if time.monotonic() > deadline:
+                        raise StateLockedError(
+                            "Another Hotseat operation is still running. Try again in a moment."
+                        ) from error
+                    time.sleep(LOCK_POLL_SECONDS)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[State]:
+        """Lock, read, yield a copy to mutate, and write it back only if the block didn't raise."""
+        with self.locked():
+            state = self.read()
+            working = copy.deepcopy(state)
+            yield working
+            if working != state:
+                self.write(working)
