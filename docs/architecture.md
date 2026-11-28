@@ -14,6 +14,9 @@ Steam client (CEF)                     Decky backend (Python, runs as the user)
 bin/hotseat (CLI, launch wrapper) ───▶ swap.py     quarantine + copy + verify + put back
                                        vault.py    git repo of every profile's saves
                                        discovery.py Ludusavi / session diff / agent
+                                       agents.py   headless read-only agents, process groups
+                                       context.py  where a game lives (install, prefixes)
+                                       prompts/    the agent's save-finding prompt
                                        roots.py    which folders may be save roots
                                        steam.py    libraries, prefixes, userdata
                                        running.py  is the game running (/proc)
@@ -34,6 +37,13 @@ plugin is uninstalled.
 
 ## The launch flow
 
+0. **First launch of an unconfigured game (once).** If the game isn't managed and its `setup` is
+   still `new` (or Hotseat has never seen it), the launch is cancelled and the first-launch setup
+   runs (`FirstLaunchSetup.tsx`): the frontend sends what Steam knows about the game
+   (`gameDetails.ts`), the backend builds its context and searches (`find_saves`), and the player
+   picks folders, then says whose saves are on disk. Skipping, closing, or choosing "watch this
+   session" sets `setup` to `skipped`; confirming folders sets it to `done`. Either way it is never
+   asked again for that game. A panel toggle turns this step off.
 1. **Play pressed.** `RegisterForGameActionStart` fires with action `LaunchApp`. If the game is
    managed (decided synchronously from the cached overview, `src/launchPolicy.ts`), the launch is
    cancelled with `CancelGameAction` before anything is awaited.
@@ -61,7 +71,53 @@ own folders) for every source.
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Ludusavi     | `ludusavi find --api --steam-id`, then `backup --preview --api` for the files                                                                 | Needs Ludusavi (Flatpak or PATH). See its [CLI docs](https://github.com/mtkennerly/ludusavi/blob/master/docs/cli.md). |
 | Session diff | File stamps under the prefix's user folder, Steam Cloud's folder and `~/.local/share`, `~/.config`, `~/Documents`, before and after a session | Noise (shader caches, temp, logs) is filtered.                                                                        |
-| Agent        | `claude -p` with `--tools WebSearch,WebFetch,Read,Glob,Grep` and a JSON schema, or `codex --search exec --sandbox read-only`                  | No write tools (S7). Only existing paths are kept.                                                                    |
+| Agent        | See _Agents_ below                                                                                                                            | No write access (S7). Only existing paths are kept.                                                                   |
+
+The first-launch search (`Engine.find_saves`) tries one source, then the next only if nothing was
+found: Ludusavi then the agent for Steam games; the agent then Ludusavi (by title) for non-Steam
+games.
+
+## Non-Steam games
+
+Steam reports a shortcut's id as an unsigned or signed 32-bit app id, or as its 64-bit game id
+(`app id << 32 | 0x02000000`). Both sides normalise to the unsigned app id (`steamApps.ts`,
+`hotseat.steam.normalize_app_id`); `RunGame` gets the 64-bit id, and the running check matches
+`SteamGameId` against it.
+
+A shortcut's context (`context.py`) comes from Steam's app details (target, start folder, launch
+options, compatibility tool). Prefixes are found from `compatdata/<app id>`, a `drive_c` the target
+sits inside, and `WINEPREFIX=` in the launch options. Other launchers' folders (Heroic, Lutris,
+Bottles, NonSteamLaunchers) are listed for the agent, which reads their configs. A game's install
+folder and prefixes may be outside home, so they are allowed as save-root bases for that game, and
+`roots.py` rejects the shared folders of any prefix, not just Steam's.
+
+## Agents
+
+`agents.py` runs one headless agent per search. The spawning follows t3code
+(<https://github.com/pingdotgg/t3code>, `apps/server`), which drives the same CLIs:
+
+| Agent       | How                                                                                                         | Read-only by                                                                                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `claude -p` with `--output-format json`, `--json-schema`, `--strict-mcp-config`, `--no-session-persistence` | `--tools WebSearch,WebFetch,Read,Glob,Grep`: no tool that writes                                                                                                |
+| Codex       | `codex --search exec --output-schema … --output-last-message …`                                             | `--sandbox read-only`                                                                                                                                           |
+| Antigravity | `agy acp`, driven over [ACP](https://agentclientprotocol.com) (JSON-RPC on stdio)                           | Hotseat answers each `session/request_permission`: `read`/`search`/`fetch`/`think` allowed once, everything else rejected; no fs or terminal capability offered |
+
+- Each agent runs in its own process group (`start_new_session`), and the group is killed when the
+  agent exits, times out (10 minutes) or is cancelled, so helpers it started don't linger. The
+  first-launch screen's _Skip_ cancels through `cancel_search`; unloading the plugin cancels every
+  search.
+- Binaries resolve from `settings.agent_binaries` (an override per agent), then PATH, then
+  user-level folders (`~/.local/bin`, …), which Decky's PATH lacks.
+- The environment is rebuilt: HOME, a PATH reaching user installs, locale, and the agents' own
+  config variables; nothing else from Decky.
+- The prompt is `py_modules/hotseat/prompts/find_saves.md`, filled with the game's context as JSON
+  and a listing of the prefix's user folder. It says what Hotseat does and why precision matters,
+  gives the facts, a procedure (identify the game, search PCGamingWiki and others, map Windows
+  paths into the prefix, check the disk, pick the narrowest folder), read-only rules, the folders
+  never to report, and the exact JSON reply. `bin/hotseat prompt <app_id>` prints it for a game.
+- The reply is parsed leniently (bare JSON, inside prose or a fence, or inside Claude's envelope)
+  but shaped strictly: unknown kinds and confidences are downgraded, text is truncated, and every
+  path still goes through `roots.py`.
 
 ## RPC
 
@@ -71,9 +127,10 @@ own folders) for every source.
 
 ## Known limits (V1)
 
-- Steam apps only. Non-Steam shortcuts launch through a 64-bit game id; not handled yet.
 - The game-action API is undocumented. If Steam changes it, interception stops and launches pass
   through untouched; saves stay safe because nothing is swapped, and the session is still backed
   up on exit under the on-disk owner.
 - Registry-stored saves (in the prefix's `user.reg`) aren't swapped.
 - Steam Cloud must be off for managed games; the panel says so but can't change it.
+- The ACP client is tested against a fake `agy`; the real Antigravity CLI wasn't installed when it
+  was written.

@@ -23,6 +23,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "py_modules"))
 
 from hotseat.engine import Engine  # noqa: E402 -- needs the sys.path entry above
+from hotseat.agents import render_prompt  # noqa: E402
+from hotseat.context import build  # noqa: E402
 from hotseat.errors import HotseatError  # noqa: E402
 
 SESSION_END_WAIT_SECONDS = 90
@@ -81,6 +83,14 @@ def main() -> int:
     discover = sub.add_parser("discover", help="find candidate save folders")
     discover.add_argument("app_id")
     discover.add_argument("source", choices=["ludusavi", "agent", "session"])
+    prompt = sub.add_parser("prompt", help="print the prompt an agent gets for a game")
+    prompt.add_argument("app_id")
+    prompt.add_argument("--name", default="")
+    prompt.add_argument("--exe", default="", help="a non-Steam shortcut's target")
+    prompt.add_argument("--start-dir", default="")
+    prompt.add_argument("--launch-options", default="")
+    find = sub.add_parser("find", help="the first-launch search: best source first")
+    find.add_argument("app_id")
     backup = sub.add_parser("backup", help="back up a game's saves now")
     backup.add_argument("app_id")
     history = sub.add_parser("history")
@@ -95,12 +105,17 @@ def main() -> int:
     engine = Engine(home=Path.home())
     if args.action == "run":
         return cmd_run(engine, args)
+    if args.action == "prompt":
+        details = {"name": args.name, "exe": args.exe, "start_dir": args.start_dir, "launch_options": args.launch_options}
+        print(render_prompt(build(args.app_id, {k: v for k, v in details.items() if v}, engine.layout)))  # type: ignore[arg-type]
+        return 0
     actions = {
         "status": lambda: engine.overview(),
         "use": lambda: engine.set_active_profile(args.profile),
         "add-profile": lambda: engine.add_profile(args.name),
         "manage": lambda: engine.confirm_roots(args.app_id, args.paths, args.owner),
         "discover": lambda: engine.discover(args.app_id, args.source),
+        "find": lambda: engine.find_saves(args.app_id),
         "backup": lambda: engine.snapshot_now(args.app_id),
         "history": lambda: engine.history(args.app_id, args.profile),
         "restore": lambda: engine.restore(args.app_id, args.profile, args.commit),
