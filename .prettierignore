@@ -1,0 +1,8 @@
+dist/
+node_modules/
+pnpm-lock.yaml
+AGENTS.md
+CLAUDE.md
+decky.pyi
+py_modules/
+tests/

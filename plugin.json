@@ -1,0 +1,11 @@
+{
+  "name": "Hotseat",
+  "author": "Hotseat contributors",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["saves", "backup", "profiles"],
+    "description": "Per-person save profiles for one shared Steam account. Swaps save folders between profiles and keeps a local history so any session can be rolled back.",
+    "image": "https://opengraph.githubassets.com/1/SteamDeckHomebrew/PluginLoader"
+  }
+}
