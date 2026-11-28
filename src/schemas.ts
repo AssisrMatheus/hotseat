@@ -82,3 +82,6 @@ export const parseReply = <S extends z.ZodType>(
 export const isOk = <T extends object>(
   reply: ApiError | T
 ): reply is Exclude<T, ApiError> => 'ok' in reply;
+
+/** The other side of `isOk`, for generic callers where TypeScript can't narrow the else branch. */
+export const isError = (reply: object): reply is ApiError => !('ok' in reply);
