@@ -13,7 +13,8 @@
     "test": "pnpm test:ts && pnpm test:py",
     "test:ts": "node --test \"src/**/*.test.ts\"",
     "test:py": "python3 -m unittest discover -s tests -t .",
-    "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test"
+    "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test",
+    "deploy:local": "scripts/deploy-local.sh"
   },
   "keywords": [
     "decky",
