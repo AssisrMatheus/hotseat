@@ -100,6 +100,7 @@ export const api = {
     OkSchema
   ),
   setAgent: rpc<[agent: AgentChoice], typeof OkSchema>('set_agent', OkSchema),
+  setVaultDir: rpc<[path: string], typeof OkSchema>('set_vault_dir', OkSchema),
   setFirstLaunchSetup: rpc<[enabled: boolean], typeof OkSchema>(
     'set_first_launch_setup',
     OkSchema

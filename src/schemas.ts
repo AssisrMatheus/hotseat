@@ -57,7 +57,8 @@ export const OverviewSchema = ok({
   settings: z.object({
     agent: AgentChoiceSchema,
     first_launch_setup: z.boolean()
-  })
+  }),
+  vault_dir: z.string()
 });
 export type Overview = z.infer<typeof OverviewSchema>;
 

@@ -28,7 +28,8 @@ const overview = (
     id: String.fromCharCode(97 + index),
     name: `P${String(index)}`
   })),
-  settings: { agent: 'auto', first_launch_setup: firstLaunchSetup }
+  settings: { agent: 'auto', first_launch_setup: firstLaunchSetup },
+  vault_dir: '/vault'
 });
 
 const managed = game({

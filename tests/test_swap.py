@@ -37,7 +37,7 @@ class SwapTests(MachineTestCase):
         self.machine.write_save("slot1.sav", "dad's progress")
         _, kid = self.manage_with_two_profiles()
         self.machine.write_save("slot1.sav", "unsaved-to-vault progress")
-        with mock.patch.object(self.engine.vault, "store", side_effect=VaultError("disk full")):
+        with mock.patch("hotseat.vault.Vault.store", side_effect=VaultError("disk full")):
             with self.assertRaises(VaultError):
                 self.engine.prepare_launch(APP_ID, kid)
         self.assertEqual(self.read(self.machine.save_root / "slot1.sav"), "unsaved-to-vault progress")

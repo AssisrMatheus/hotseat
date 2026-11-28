@@ -72,6 +72,8 @@ def main() -> int:
     sub.add_parser("status", help="profiles and managed games, as JSON")
     run = sub.add_parser("run", help="launch wrapper: hotseat run -- %%command%%")
     run.add_argument("command", nargs=argparse.REMAINDER)
+    vault = sub.add_parser("set-vault", help="move the backups (the vault) to a folder, e.g. a synced one")
+    vault.add_argument("path")
     use = sub.add_parser("use", help="set who plays next")
     use.add_argument("profile")
     add = sub.add_parser("add-profile")
@@ -112,6 +114,7 @@ def main() -> int:
     actions = {
         "status": lambda: engine.overview(),
         "use": lambda: engine.set_active_profile(args.profile),
+        "set-vault": lambda: engine.set_vault_dir(args.path),
         "add-profile": lambda: engine.add_profile(args.name),
         "manage": lambda: engine.confirm_roots(args.app_id, args.paths, args.owner),
         "discover": lambda: engine.discover(args.app_id, args.source),

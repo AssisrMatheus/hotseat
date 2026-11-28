@@ -34,9 +34,9 @@ class ContextTests(MachineTestCase):
             self.machine.shortcut_user / "AppData" / "LocalLow",
         ):
             with self.subTest(path=broad), self.assertRaises(InvalidRootError):
-                validate_root(str(broad), self.engine.layout, SHORTCUT_ID, self.engine.data_dir, context.allowed_bases())
+                validate_root(str(broad), self.engine.layout, SHORTCUT_ID, [self.engine.data_dir], context.allowed_bases())
         accepted = validate_root(
-            str(self.machine.shortcut_save_root), self.engine.layout, SHORTCUT_ID, self.engine.data_dir,
+            str(self.machine.shortcut_save_root), self.engine.layout, SHORTCUT_ID, [self.engine.data_dir],
             context.allowed_bases(),
         )  # fmt: skip
         self.assertEqual(accepted, str(self.machine.shortcut_save_root))

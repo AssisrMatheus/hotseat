@@ -24,8 +24,11 @@ bin/hotseat (CLI, launch wrapper) ───▶ swap.py     quarantine + copy + v
 
 ## Where state lives
 
-Everything is under `~/.local/share/hotseat/`, shared by the backend and the CLI, and kept when the
-plugin is uninstalled.
+Hotseat's working state is under `~/.local/share/hotseat/`, shared by the backend and the CLI, and
+kept when the plugin is uninstalled. The vault defaults to `vault/` there, but its location is a
+per-machine setting (`settings.vault_dir`; `hotseat set-vault <path>`, or the panel), so it can sit
+in a synced folder. Moving it copies the whole repository, verifies it, then removes the old copy.
+No save root may overlap the data folder or the vault, and session scans skip both.
 
 | Path                           | What                                                                                            |
 | ------------------------------ | ----------------------------------------------------------------------------------------------- |

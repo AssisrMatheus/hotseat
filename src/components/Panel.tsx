@@ -449,6 +449,24 @@ const SettingsSection = ({ overview }: { overview: Overview }) => (
       />
     </PanelSectionRow>
     <PanelSectionRow>
+      <ButtonItem
+        description={`${overview.vault_dir}\n${strings.vaultHint}`}
+        label={strings.vaultLabel}
+        layout="below"
+        onClick={() => {
+          void (async () => {
+            const path = await promptText(
+              strings.vaultLabel,
+              strings.vaultPrompt
+            );
+            if (path !== null) await act(api.setVaultDir(path));
+          })();
+        }}
+      >
+        {strings.vaultChange}
+      </ButtonItem>
+    </PanelSectionRow>
+    <PanelSectionRow>
       <ToggleField
         checked={overview.settings.first_launch_setup}
         description={strings.sectionFirstLaunchHint}

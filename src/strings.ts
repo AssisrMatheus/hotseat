@@ -94,6 +94,11 @@ export const strings = {
     medium: 'Likely'
   },
   kindLabel: { saves: 'Saves', settings: 'Settings' },
+  vaultLabel: 'Backups folder',
+  vaultHint:
+    "Every profile's saves and their history. Point it at a synced folder (Syncthing, Nextcloud) to keep a copy off this machine.",
+  vaultChange: 'Change',
+  vaultPrompt: 'Absolute path of an empty or new folder',
   sectionFirstLaunch: 'Set up new games on first launch',
   sectionFirstLaunchHint:
     "The first time you play a game Hotseat doesn't know, it offers to find its saves."

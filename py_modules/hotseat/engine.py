@@ -21,7 +21,7 @@ from .errors import (
     ProfileNotFoundError,
     VaultError,
 )
-from .fsops import tree_digests
+from .fsops import is_within, move_tree, tree_digests
 from .roots import collapse, validate_root
 from .state import (
     Candidate,
@@ -61,8 +61,49 @@ class Engine:
         self.data_dir = data_dir or default_data_dir(home)
         self.layout = layout or detect(home)
         self.store = StateStore(self.data_dir)
-        self.vault = Vault(self.data_dir / "vault")
         self.is_running = is_running
+
+    # --- where things live --------------------------------------------------------------------
+
+    @property
+    def vault(self) -> Vault:
+        """Read from state on each use: the CLI may move the vault while the backend runs."""
+        configured = self.store.read()["settings"]["vault_dir"]
+        return Vault(Path(configured) if configured else self.data_dir / "vault")
+
+    def protected_dirs(self) -> list[Path]:
+        """Hotseat's own folders, which no save root may overlap."""
+        return [self.data_dir, self.vault.path]
+
+    def set_vault_dir(self, raw: str) -> dict[str, object]:
+        """Move the vault, history and all, to `raw` (e.g. a Syncthing folder). An existing vault is
+        moved with a verified copy; the new place must be empty, missing, or already this vault."""
+        target = Path(raw).expanduser()
+        if not target.is_absolute():
+            raise VaultError(f"{raw} is not an absolute path.")
+        target = target.resolve()
+        with self.store.transaction() as state:
+            current = self.vault.path.resolve()
+            if target == current:
+                return {"ok": True, "vault_dir": str(target), "moved": False}
+            for game in state["games"].values():
+                for root in game["roots"]:
+                    if is_within(target, Path(root)) or is_within(Path(root), target):
+                        raise VaultError(f"{target} overlaps the save folder {root}.")
+            if is_within(target, current) or is_within(current, target):
+                raise VaultError("The new vault folder can't be inside the current one, or contain it.")
+            if target.exists() and any(target.iterdir()):
+                raise VaultError(f"{target} isn't empty. Pick an empty or new folder.")
+            moved = (current / ".git").is_dir()
+            if moved:
+                if target.exists():
+                    target.rmdir()  # empty, checked above; move_tree creates it
+                move_tree(current, target)
+            else:
+                target.mkdir(parents=True, exist_ok=True)
+            default = (self.data_dir / "vault").resolve()
+            state["settings"]["vault_dir"] = "" if target == default else str(target)
+        return {"ok": True, "vault_dir": str(target), "moved": moved}
 
     # --- reading ----------------------------------------------------------------------------
 
@@ -77,6 +118,7 @@ class Engine:
                 app_id: {**game, "managed": bool(game["roots"])} for app_id, game in state["games"].items()
             },
             "settings": state["settings"],
+            "vault_dir": str(self.vault.path),
             "agents": agents.available(self.home, state["settings"]["agent_binaries"]),
             "ludusavi": discovery.ludusavi_command(self.home) is not None,
         }
@@ -175,7 +217,9 @@ class Engine:
             if discovery.baseline_path(self.data_dir, app_id).exists():
                 try:
                     found = _merge_candidates(
-                        game, discovery.discover_session(self._context(app_id, game), self.layout, self.data_dir)
+                        game, discovery.discover_session(
+                            self._context(app_id, game), self.layout, self.data_dir, self.protected_dirs()
+                        )
                     )
                 except DiscoveryError as error:
                     logger.warning("session diff for %s failed: %s", app_id, error)
@@ -226,15 +270,15 @@ class Engine:
         context = self._context(app_id, game)
         notes = ""
         if source == "ludusavi":
-            found = discovery.discover_ludusavi(context, self.layout, self.data_dir)
+            found = discovery.discover_ludusavi(context, self.layout, self.protected_dirs())
         elif source == "agent":
             settings = state["settings"]
             found, notes = discovery.discover_agent(
-                context, settings["agent"], settings["agent_binaries"], self.layout, self.data_dir,
+                context, settings["agent"], settings["agent_binaries"], self.layout, self.protected_dirs(),
                 token or agents.CancelToken(),
             )  # fmt: skip
         elif source == "session":
-            count = discovery.record_baseline(context, self.layout, self.data_dir)
+            count = discovery.record_baseline(context, self.layout, self.data_dir, self.protected_dirs())
             self.track_game(app_id, ShortcutDetails(name=context.name))
             return {"ok": True, "added": 0, "notes": "", "baseline_files": count}
         else:
@@ -300,7 +344,7 @@ class Engine:
         with self.store.locked():
             context = self._context(app_id, self.store.read()["games"].get(app_id))
         bases = context.allowed_bases()
-        validated = [validate_root(path, self.layout, app_id, self.data_dir, bases) for path in paths]
+        validated = [validate_root(path, self.layout, app_id, self.protected_dirs(), bases) for path in paths]
         roots = collapse(validated)
         if len(roots) != len(validated):
             raise InvalidRootError("Two of the folders overlap; keep only the outer one.")
@@ -324,7 +368,9 @@ class Engine:
         """Replace a candidate with its parent folder, when a source picked one level too deep."""
         with self.store.locked():
             context = self._context(app_id, self.store.read()["games"].get(app_id))
-        parent = validate_root(str(Path(path).parent), self.layout, app_id, self.data_dir, context.allowed_bases())
+        parent = validate_root(
+            str(Path(path).parent), self.layout, app_id, self.protected_dirs(), context.allowed_bases()
+        )
         with self.store.transaction() as state:
             game = state["games"].get(app_id)
             if game is not None:

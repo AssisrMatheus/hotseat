@@ -7,6 +7,7 @@ every root the owner confirms, goes through `validate_root`.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from .errors import InvalidRootError
@@ -75,10 +76,12 @@ def _is_shared_prefix_dir(path: Path) -> bool:
 
 
 def validate_root(
-    raw: str, layout: SteamLayout, app_id: str, data_dir: Path, extra_bases: list[Path] | None = None
+    raw: str, layout: SteamLayout, app_id: str, protected: Sequence[Path], extra_bases: list[Path] | None = None
 ) -> str:
     """Return the normalised root, or raise InvalidRootError saying why it can't be one.
 
+    `protected` are Hotseat's own folders (its data folder and the vault, which may be somewhere
+    synced): a root may not be inside one or contain one, or a swap would move Hotseat's backups.
     `extra_bases` are folders outside home and the Steam libraries that belong to this game (its
     install folder on another drive, its prefix): saves may live there too."""
     path = Path(raw).expanduser()
@@ -90,9 +93,10 @@ def validate_root(
         raise InvalidRootError(f"{resolved} is outside your home folder, Steam libraries and this game's folders.")
     if resolved in _shared_dirs(layout, app_id) or _is_shared_prefix_dir(resolved):
         raise InvalidRootError(f"{resolved} is shared by many games; pick the game's own folder inside it.")
-    data = data_dir.resolve()
-    if is_within(resolved, data) or is_within(data, resolved):
-        raise InvalidRootError(f"{resolved} overlaps Hotseat's own data folder.")
+    for own in protected:
+        mine = own.resolve()
+        if is_within(resolved, mine) or is_within(mine, resolved):
+            raise InvalidRootError(f"{resolved} overlaps Hotseat's own folder {mine}.")
     return str(resolved)
 
 

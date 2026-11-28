@@ -62,6 +62,8 @@ class Settings(TypedDict):
     agent: str
     first_launch_setup: bool
     agent_binaries: dict[str, str]
+    # Where the vault lives; "" means `<data dir>/vault`. Set per machine, e.g. to a synced folder.
+    vault_dir: str
 
 
 class State(TypedDict):
@@ -84,7 +86,7 @@ def default_state() -> State:
 
 
 def default_settings() -> Settings:
-    return Settings(agent="auto", first_launch_setup=True, agent_binaries={})
+    return Settings(agent="auto", first_launch_setup=True, agent_binaries={}, vault_dir="")
 
 
 def new_game(name: str) -> Game:

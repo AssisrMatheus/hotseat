@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,12 +52,14 @@ NOISE_PATTERNS = (
 HOME_SCAN_EXCLUDES = (".local/share/Steam", ".local/share/Trash", ".local/share/flatpak", ".steam", ".cache", ".var")
 
 
-def _candidates(found: list[Candidate], layout: SteamLayout, context: GameContext, data_dir: Path) -> list[Candidate]:
+def _candidates(
+    found: list[Candidate], layout: SteamLayout, context: GameContext, protected: Sequence[Path]
+) -> list[Candidate]:
     """Validate every proposed path (S3) and drop nested duplicates, keeping the outer folder."""
     valid: dict[str, Candidate] = {}
     for candidate in found:
         try:
-            path = validate_root(candidate["path"], layout, context.app_id, data_dir, context.allowed_bases())
+            path = validate_root(candidate["path"], layout, context.app_id, protected, context.allowed_bases())
         except InvalidRootError as error:
             logger.info("discovery(%s): dropped %s: %s", candidate["source"], candidate["path"], error)
             continue
@@ -108,7 +111,7 @@ def _run_json(command: list[str], timeout: int) -> dict[str, object]:
     return parsed
 
 
-def discover_ludusavi(context: GameContext, layout: SteamLayout, data_dir: Path) -> list[Candidate]:
+def discover_ludusavi(context: GameContext, layout: SteamLayout, protected: Sequence[Path]) -> list[Candidate]:
     command = ludusavi_command(layout.home)
     if command is None:
         raise DiscoveryError("Ludusavi isn't installed. Install it from Discover (Flatpak) or put it on PATH.")
@@ -128,7 +131,7 @@ def discover_ludusavi(context: GameContext, layout: SteamLayout, data_dir: Path)
             files = list(entry["files"].keys())
     note = f"Ludusavi knows this game as “{title}”."
     proposed = [new_candidate(path, "ludusavi", note, confidence="high") for path in _parent_dirs(files)]
-    return _candidates(proposed, layout, context, data_dir)
+    return _candidates(proposed, layout, context, protected)
 
 
 # --- Session diff ---------------------------------------------------------------------------
@@ -151,15 +154,16 @@ def scan_areas(context: GameContext, layout: SteamLayout) -> list[ScanArea]:
     return [area for area in areas if area.path.is_dir()]
 
 
-def scan(areas: list[ScanArea], data_dir: Path) -> dict[str, list[int]]:
-    """Path → [mtime_ns, size] for files under the areas, bounded in depth and count."""
+def scan(areas: list[ScanArea], protected: Sequence[Path]) -> dict[str, list[int]]:
+    """Path → [mtime_ns, size] for files under the areas, bounded in depth and count. Hotseat's own
+    folders are skipped: the vault may sit in a scanned place such as ~/Documents."""
     seen: dict[str, list[int]] = {}
     for area in areas:
         base_depth = len(area.path.parts)
         for dirpath, dirnames, filenames in os.walk(area.path, followlinks=False):
             current = Path(dirpath)
             if len(current.parts) - base_depth >= SCAN_MAX_DEPTH or any(
-                is_within(current, excluded) for excluded in (*area.excludes, data_dir)
+                is_within(current, excluded) for excluded in (*area.excludes, *protected)
             ):
                 dirnames.clear()
                 continue
@@ -180,30 +184,34 @@ def baseline_path(data_dir: Path, app_id: str) -> Path:
     return data_dir / "baselines" / f"{app_id}.json"
 
 
-def record_baseline(context: GameContext, layout: SteamLayout, data_dir: Path) -> int:
-    snapshot = scan(scan_areas(context, layout), data_dir)
+def record_baseline(context: GameContext, layout: SteamLayout, data_dir: Path, protected: Sequence[Path]) -> int:
+    snapshot = scan(scan_areas(context, layout), protected)
     target = baseline_path(data_dir, context.app_id)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(snapshot), encoding="utf-8")
     return len(snapshot)
 
 
-def changed_since_baseline(context: GameContext, layout: SteamLayout, data_dir: Path) -> list[str]:
+def changed_since_baseline(
+    context: GameContext, layout: SteamLayout, data_dir: Path, protected: Sequence[Path]
+) -> list[str]:
     source = baseline_path(data_dir, context.app_id)
     if not source.exists():
         raise DiscoveryError("No baseline was recorded before the session.")
     before: dict[str, list[int]] = json.loads(source.read_text(encoding="utf-8"))
-    after = scan(scan_areas(context, layout), data_dir)
+    after = scan(scan_areas(context, layout), protected)
     changed = [path for path, stamp in after.items() if before.get(path) != stamp]
     return [path for path in changed if not any(pattern.search(path) for pattern in NOISE_PATTERNS)]
 
 
-def discover_session(context: GameContext, layout: SteamLayout, data_dir: Path) -> list[Candidate]:
-    changed = changed_since_baseline(context, layout, data_dir)
+def discover_session(
+    context: GameContext, layout: SteamLayout, data_dir: Path, protected: Sequence[Path]
+) -> list[Candidate]:
+    changed = changed_since_baseline(context, layout, data_dir, protected)
     baseline_path(data_dir, context.app_id).unlink(missing_ok=True)
     note = f"{len(changed)} file(s) changed here during the last session."
     proposed = [new_candidate(path, "session", note, confidence="medium") for path in _parent_dirs(changed)]
-    return _candidates(proposed, layout, context, data_dir)
+    return _candidates(proposed, layout, context, protected)
 
 
 # --- AI agent -------------------------------------------------------------------------------
@@ -214,7 +222,7 @@ def discover_agent(
     kind: str,
     overrides: dict[str, str],
     layout: SteamLayout,
-    data_dir: Path,
+    protected: Sequence[Path],
     token: agents.CancelToken,
 ) -> tuple[list[Candidate], str]:
     """Ask an agent; return its validated candidates and its notes for the player."""
@@ -230,4 +238,4 @@ def discover_agent(
         for found in answer.paths
         if Path(found.path).exists()  # the prompt asks for verified folders; hold it to that
     ]
-    return _candidates(proposed, layout, context, data_dir), answer.notes
+    return _candidates(proposed, layout, context, protected), answer.notes

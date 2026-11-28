@@ -2,6 +2,20 @@
 
 Newest first. Each records what was decided, why, and what would change it.
 
+## 2026-11-28: The vault can live in a synced folder; working state stays local
+
+On the owner's machine the vault is `~/Documents/synced/saves`, inside a Syncthing folder, so every
+profile's saves have a copy off the machine. Only the vault moves: `state.json`, the lock, the
+quarantine and session baselines are per-machine working state, and syncing a lock file or
+half-written state between machines would cause more harm than it saves. The vault alone is enough
+to recover saves: `<app id>/roots.json` maps each folder back to its live path, and every commit
+names the game and profile.
+
+Syncthing and git get along when one machine writes the repository. If another device also syncs
+this folder read-write and something there changes it, Syncthing can drop `.sync-conflict` files
+inside `.git`. **Consider** making the other devices' copy receive-only, or `hotseat set-vault` on
+each machine to its own subfolder, if a second machine ever runs Hotseat.
+
 ## 2026-11-28: First-launch setup, asked once per game
 
 The owner wants setup to happen the first time a game is opened, and only then. The answer is

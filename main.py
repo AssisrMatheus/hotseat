@@ -75,6 +75,9 @@ class Plugin:
     async def set_agent(self, agent: str) -> Result:
         return await self._call(self.engine.set_agent, agent)
 
+    async def set_vault_dir(self, path: str) -> Result:
+        return await self._call(self.engine.set_vault_dir, path)
+
     async def set_first_launch_setup(self, enabled: bool) -> Result:
         return await self._call(self.engine.set_first_launch_setup, bool(enabled))
 
