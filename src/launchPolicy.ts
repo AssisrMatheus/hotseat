@@ -5,13 +5,17 @@ import type { Overview } from './schemas.ts';
 export const LAUNCH_ACTION = 'LaunchApp';
 
 export type LaunchDecision =
-  | { kind: 'ask'; gameName: string }
-  | { kind: 'pass' }
-  | { kind: 'prepare'; gameName: string; profileId: string };
+  | { gameName: string; kind: 'ask' }
+  | { gameName: string; kind: 'prepare'; profileId: string }
+  | { gameName: null | string; kind: 'setup' }
+  | { kind: 'pass' };
 
 /**
- * A managed game is always intercepted, because its saves are backed up (and maybe swapped)
- * before it starts. The picker is skipped when there's only one profile to pick.
+ * - A managed game is always intercepted: its saves are backed up (and maybe swapped) before it
+ *   starts. The picker is skipped when there's only one profile.
+ * - A game Hotseat has never set up gets the first-launch setup, once: after the player finishes
+ *   or skips it, the game's `setup` is no longer `new`.
+ * - Everything else launches untouched, including every launch before the first overview loads.
  */
 export const decideLaunch = (
   overview: null | Overview,
@@ -20,12 +24,18 @@ export const decideLaunch = (
 ): LaunchDecision => {
   if (action !== LAUNCH_ACTION || overview === null) return { kind: 'pass' };
   const game = overview.games[appId];
-  if (!game?.managed) return { kind: 'pass' };
-  const [only, ...others] = overview.profiles;
-  if (only !== undefined && others.length === 0) {
-    return { gameName: game.name, kind: 'prepare', profileId: only.id };
+  if (game?.managed) {
+    const [only, ...others] = overview.profiles;
+    if (only !== undefined && others.length === 0) {
+      return { gameName: game.name, kind: 'prepare', profileId: only.id };
+    }
+    return { gameName: game.name, kind: 'ask' };
   }
-  return { gameName: game.name, kind: 'ask' };
+  const firstLaunch = game === undefined || game.setup === 'new';
+  if (overview.settings.first_launch_setup && firstLaunch) {
+    return { gameName: game?.name ?? null, kind: 'setup' };
+  }
+  return { kind: 'pass' };
 };
 
 /**

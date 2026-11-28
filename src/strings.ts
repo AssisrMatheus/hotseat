@@ -68,5 +68,33 @@ export const strings = {
     'The current save is backed up first, so you can come back to it. Close the game before restoring.',
   restored: 'Restored.',
   errorTitle: 'Hotseat',
-  close: 'Close'
+  close: 'Close',
+
+  setupTitle: (game: string) => `Set up saves for ${game}`,
+  setupIntro:
+    'Hotseat keeps a separate save for each player. This is asked once per game.',
+  setupSearching: (sources: string) =>
+    `Looking for this game's save folders (${sources})…`,
+  setupSearchingHint:
+    "An AI agent may take a few minutes: it reads this game's folders and searches the web. It can't change any file.",
+  setupSources: 'Ludusavi, then an AI agent',
+  setupSkip: 'Skip and play',
+  setupFound: "Pick the folders that hold this game's saves:",
+  setupUse: 'Use selected and play',
+  setupNoneFound:
+    "Hotseat couldn't find this game's saves. It can watch this session and list the folders the game writes to; you'll confirm them in the Hotseat panel afterwards.",
+  setupWatch: 'Watch this session',
+  setupAgentNotes: 'Notes from the agent',
+  setupErrors: 'What went wrong',
+  setupFailed: (message: string) => `The search failed: ${message}`,
+  confidenceLabel: {
+    '': '',
+    high: 'Sure',
+    low: 'A guess',
+    medium: 'Likely'
+  },
+  kindLabel: { saves: 'Saves', settings: 'Settings' },
+  sectionFirstLaunch: 'Set up new games on first launch',
+  sectionFirstLaunchHint:
+    "The first time you play a game Hotseat doesn't know, it offers to find its saves."
 } as const;

@@ -7,10 +7,12 @@ import {
   PanelSection,
   PanelSectionRow,
   Router,
-  Spinner
+  Spinner,
+  ToggleField
 } from '@decky/ui';
 import { useState } from 'react';
 import { api, type DiscoverySource } from '../api.ts';
+import { displayName, gameDetails } from '../gameDetails.ts';
 import { getLastAppId } from '../lifecycle.ts';
 import {
   AGENT_CHOICES,
@@ -23,6 +25,7 @@ import {
   type Overview,
   type Profile
 } from '../schemas.ts';
+import { normalizeAppId } from '../steamApps.ts';
 import { refreshOverview, useOverview } from '../store.ts';
 import { strings } from '../strings.ts';
 import { confirmAction, promptText, showMessage } from './dialogs.tsx';
@@ -37,9 +40,7 @@ const shortPath = (path: string) =>
   '…/' + path.split('/').slice(-PATH_TAIL_SEGMENTS).join('/');
 
 const gameName = (overview: Overview, appId: string) =>
-  overview.games[appId]?.name ??
-  appStore.GetAppOverviewByAppID(Number(appId))?.display_name ??
-  appId;
+  overview.games[appId]?.name ?? displayName(appId);
 
 /** Run an action, surface its error, then refresh. */
 const act = async <T extends object>(
@@ -171,7 +172,13 @@ const CandidateRow = ({
   return (
     <Field
       bottomSeparator="standard"
-      description={candidate.note}
+      description={[
+        strings.kindLabel[candidate.kind],
+        strings.confidenceLabel[candidate.confidence],
+        candidate.note
+      ]
+        .filter((part) => part !== '')
+        .join(' · ')}
       label={shortPath(candidate.path)}
     >
       <Focusable flow-children="horizontal" style={{ display: 'flex', gap: 4 }}>
@@ -208,7 +215,7 @@ const DiscoveryButtons = ({
   const [busy, setBusy] = useState(false);
   const run = async (source: DiscoverySource) => {
     setBusy(true);
-    await api.trackGame(appId, gameName(overview, appId));
+    await api.trackGame(appId, gameDetails(appId));
     const reply = await api.discover(appId, source);
     setBusy(false);
     if (!isOk(reply)) showMessage(strings.errorTitle, reply.message);
@@ -441,12 +448,22 @@ const SettingsSection = ({ overview }: { overview: Overview }) => (
         selectedOption={overview.settings.agent}
       />
     </PanelSectionRow>
+    <PanelSectionRow>
+      <ToggleField
+        checked={overview.settings.first_launch_setup}
+        description={strings.sectionFirstLaunchHint}
+        label={strings.sectionFirstLaunch}
+        onChange={(checked) => {
+          void act(api.setFirstLaunchSetup(checked));
+        }}
+      />
+    </PanelSectionRow>
   </PanelSection>
 );
 
 const initialAppId = () => {
   const running = Router.MainRunningApp?.appid;
-  return running === undefined ? getLastAppId() : String(running);
+  return running === undefined ? getLastAppId() : normalizeAppId(running);
 };
 
 export const Panel = () => {

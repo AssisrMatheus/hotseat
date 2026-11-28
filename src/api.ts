@@ -6,6 +6,7 @@ import {
   type ApiError,
   CommitSchema,
   DiscoverSchema,
+  FindSavesSchema,
   HistorySchema,
   LaunchSchema,
   OkSchema,
@@ -35,6 +36,15 @@ const rpc = <Args extends unknown[], S extends z.ZodType>(
 
 export type DiscoverySource = 'agent' | 'ludusavi' | 'session';
 
+/** What Steam knows about where a game lives; see `hotseat.context.ShortcutDetails`. */
+export type GameDetails = {
+  compat_tool?: string;
+  exe?: string;
+  launch_options?: string;
+  name?: string;
+  start_dir?: string;
+};
+
 export const api = {
   addProfile: rpc<[name: string], typeof AddProfileSchema>(
     'add_profile',
@@ -48,10 +58,22 @@ export const api = {
     [appId: string, source: DiscoverySource],
     typeof DiscoverSchema
   >('discover', DiscoverSchema),
+  cancelSearch: rpc<[appId: string], typeof OkSchema>(
+    'cancel_search',
+    OkSchema
+  ),
   dismissCandidate: rpc<[appId: string, path: string], typeof OkSchema>(
     'dismiss_candidate',
     OkSchema
   ),
+  findSaves: rpc<[appId: string], typeof FindSavesSchema>(
+    'find_saves',
+    FindSavesSchema
+  ),
+  finishSetup: rpc<
+    [appId: string, outcome: 'done' | 'skipped'],
+    typeof OkSchema
+  >('finish_setup', OkSchema),
   getOverview: rpc<[], typeof OverviewSchema>('get_overview', OverviewSchema),
   history: rpc<[appId: string, profileId: string], typeof HistorySchema>(
     'history',
@@ -78,11 +100,15 @@ export const api = {
     OkSchema
   ),
   setAgent: rpc<[agent: AgentChoice], typeof OkSchema>('set_agent', OkSchema),
+  setFirstLaunchSetup: rpc<[enabled: boolean], typeof OkSchema>(
+    'set_first_launch_setup',
+    OkSchema
+  ),
   snapshotNow: rpc<[appId: string], typeof CommitSchema>(
     'snapshot_now',
     CommitSchema
   ),
-  trackGame: rpc<[appId: string, name: string], typeof OkSchema>(
+  trackGame: rpc<[appId: string, details: GameDetails], typeof OkSchema>(
     'track_game',
     OkSchema
   ),

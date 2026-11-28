@@ -18,23 +18,33 @@ export const ProfileSchema = z.object({
 });
 export type Profile = z.infer<typeof ProfileSchema>;
 
+export const CONFIDENCES = ['high', 'medium', 'low', ''] as const;
 export const CandidateSchema = z.object({
+  confidence: z.enum(CONFIDENCES),
+  kind: z.enum(['saves', 'settings']),
   note: z.string(),
   path: z.string(),
   source: z.string()
 });
 export type Candidate = z.infer<typeof CandidateSchema>;
 
+export const SETUP_STATES = ['new', 'done', 'skipped'] as const;
 export const GameSchema = z.object({
   candidates: z.array(CandidateSchema),
   managed: z.boolean(),
   name: z.string(),
   on_disk: z.string().nullable(),
-  roots: z.array(z.string())
+  roots: z.array(z.string()),
+  setup: z.enum(SETUP_STATES)
 });
 export type Game = z.infer<typeof GameSchema>;
 
-export const AGENT_CHOICES = ['auto', 'claude', 'codex'] as const;
+export const AGENT_CHOICES = [
+  'auto',
+  'claude',
+  'codex',
+  'antigravity'
+] as const;
 export const AgentChoiceSchema = z.enum(AGENT_CHOICES);
 export type AgentChoice = z.infer<typeof AgentChoiceSchema>;
 
@@ -44,7 +54,10 @@ export const OverviewSchema = ok({
   games: z.record(z.string(), GameSchema),
   ludusavi: z.boolean(),
   profiles: z.array(ProfileSchema),
-  settings: z.object({ agent: AgentChoiceSchema })
+  settings: z.object({
+    agent: AgentChoiceSchema,
+    first_launch_setup: z.boolean()
+  })
 });
 export type Overview = z.infer<typeof OverviewSchema>;
 
@@ -59,6 +72,13 @@ export const SessionSchema = ok({
 export const CommitSchema = ok({ commit: z.string().nullable() });
 export const DiscoverSchema = ok({ added: z.number() });
 export const WidenSchema = ok({ path: z.string() });
+export const FindSavesSchema = ok({
+  candidates: z.array(CandidateSchema),
+  errors: z.array(z.string()),
+  notes: z.string(),
+  tried: z.array(z.string())
+});
+export type FindSavesResult = z.infer<typeof FindSavesSchema>;
 export const HistorySchema = ok({
   points: z.array(
     z.object({ commit: z.string(), message: z.string(), timestamp: z.number() })
