@@ -67,3 +67,18 @@ class EngineTests(MachineTestCase):
         self.machine.write_save("slot1.sav", "x")
         self.manage_with_two_profiles()
         self.assertEqual(self.engine.overview()["games"][APP_ID]["name"], GAME_NAME)  # type: ignore[index]
+
+    def test_widening_a_candidate_merges_it_with_its_siblings(self) -> None:
+        self.engine.track_game(APP_ID, GAME_NAME)
+        with self.engine.store.transaction() as state:
+            state["games"][APP_ID]["candidates"] += [
+                Candidate(path=str(self.machine.save_root / "slots"), source="session", note=""),
+                Candidate(path=str(self.machine.save_root / "config"), source="session", note=""),
+            ]
+        self.engine.widen_candidate(APP_ID, str(self.machine.save_root / "slots"))
+        game = self.engine.overview()["games"][APP_ID]  # type: ignore[index]
+        self.assertEqual([c["path"] for c in game["candidates"]], [str(self.machine.save_root)])
+
+    def test_widening_never_reaches_a_shared_folder(self) -> None:
+        with self.assertRaises(InvalidRootError):
+            self.engine.widen_candidate(APP_ID, str(self.machine.save_root))

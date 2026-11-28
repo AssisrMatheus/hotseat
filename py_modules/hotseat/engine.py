@@ -242,6 +242,25 @@ class Engine:
             commit = self._snapshot(app_id, game, owner, "started managing")
         return {"ok": True, "commit": commit}
 
+    def widen_candidate(self, app_id: str, path: str) -> dict[str, object]:
+        """Replace a candidate with its parent folder, when a source picked one level too deep."""
+        parent = validate_root(str(Path(path).parent), self.layout, app_id, self.data_dir)
+        with self.store.transaction() as state:
+            game = state["games"].get(app_id)
+            if game is not None:
+                for candidate in game["candidates"]:
+                    if candidate["path"] == path:
+                        candidate["path"] = parent
+                        candidate["note"] = f"Widened from {Path(path).name}/."
+                # Widening can make two candidates equal or nested; keep one entry per outer folder.
+                kept = set(collapse([c["path"] for c in game["candidates"]]))
+                unique: dict[str, Candidate] = {}
+                for candidate in game["candidates"]:
+                    if candidate["path"] in kept:
+                        unique.setdefault(candidate["path"], candidate)
+                game["candidates"] = list(unique.values())
+        return {"ok": True, "path": parent}
+
     def dismiss_candidate(self, app_id: str, path: str) -> dict[str, object]:
         with self.store.transaction() as state:
             game = state["games"].get(app_id)
