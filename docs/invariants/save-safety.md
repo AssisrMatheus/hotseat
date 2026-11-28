@@ -56,3 +56,6 @@ An agent may only propose save paths. It runs without permission to modify files
 validated, and its paths are candidates under S3.
 
 Test: `tests/test_discovery.py::test_agent_output_only_produces_candidates`
+
+Also: `tests/test_agents.py` (each agent's read-only mechanism: Claude's tool list, Codex's sandbox,
+Antigravity's ACP permission answers) and `tests/test_context.py::test_shared_folders_of_any_prefix_are_rejected`.

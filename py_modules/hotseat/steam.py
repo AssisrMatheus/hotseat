@@ -20,6 +20,30 @@ STEAM_ROOT_CANDIDATES = (
 )
 
 
+# Steam gives non-Steam shortcuts an app id with the top bit set, and launches them under a
+# 64-bit game id: the app id in the high 32 bits, 0x02000000 in the low ones.
+SHORTCUT_APP_ID_MIN = 2**31
+SHORTCUT_GAME_ID_FLAG = 0x02000000
+
+
+def is_shortcut(app_id: str) -> bool:
+    return app_id.isdigit() and int(app_id) >= SHORTCUT_APP_ID_MIN
+
+
+def shortcut_game_id(app_id: str) -> str:
+    return str((int(app_id) << 32) | SHORTCUT_GAME_ID_FLAG)
+
+
+def normalize_app_id(raw: str) -> str:
+    """Accept a 32-bit app id (signed or unsigned) or a shortcut's 64-bit game id."""
+    value = int(raw)
+    if value < 0:
+        value += 2**32
+    if value > 0xFFFFFFFF:
+        value >>= 32
+    return str(value)
+
+
 @dataclass(frozen=True)
 class SteamLayout:
     home: Path
@@ -47,18 +71,30 @@ class SteamLayout:
                     found.append(candidate)
         return found
 
-    def installed_app_name(self, app_id: str) -> str | None:
-        """The game's name from its appmanifest, if it's installed in any library."""
+    def _manifest_field(self, app_id: str, field: str) -> tuple[Path, str] | None:
         for library in self.libraries:
             manifest = library / "steamapps" / f"appmanifest_{app_id}.acf"
             if manifest.is_file():
                 parsed = vdf.loads(manifest.read_text(encoding="utf-8", errors="replace"))
                 state = parsed.get("appstate")
                 if isinstance(state, dict):
-                    name = state.get("name")
-                    if isinstance(name, str):
-                        return name
+                    value = state.get(field)
+                    if isinstance(value, str):
+                        return library, value
         return None
+
+    def installed_app_name(self, app_id: str) -> str | None:
+        """The game's name from its appmanifest, if it's installed in any library."""
+        found = self._manifest_field(app_id, "name")
+        return found[1] if found else None
+
+    def install_dir_for(self, app_id: str) -> Path | None:
+        """`steamapps/common/<installdir>` for an installed Steam game."""
+        found = self._manifest_field(app_id, "installdir")
+        if found is None:
+            return None
+        path = found[0] / "steamapps" / "common" / found[1]
+        return path if path.is_dir() else None
 
 
 def _libraries(root: Path) -> list[Path]:

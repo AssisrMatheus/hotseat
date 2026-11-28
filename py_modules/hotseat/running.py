@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .steam import is_shortcut, shortcut_game_id
+
 PROC = Path("/proc")
 APP_ID_KEYS = (b"SteamAppId", b"SteamGameId")
 
@@ -35,8 +37,13 @@ def own_ancestry() -> set[int]:
     return pids
 
 
+def _ids(app_id: str) -> list[str]:
+    # A non-Steam shortcut runs with its 64-bit game id in SteamGameId.
+    return [app_id, shortcut_game_id(app_id)] if is_shortcut(app_id) else [app_id]
+
+
 def running_pids(app_id: str, ignore: set[int] | None = None) -> list[int]:
-    wanted = {key + b"=" + app_id.encode() for key in APP_ID_KEYS}
+    wanted = {key + b"=" + ident.encode() for key in APP_ID_KEYS for ident in _ids(app_id)}
     skip = ignore or set()
     found: list[int] = []
     for entry in PROC.iterdir():

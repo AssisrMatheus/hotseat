@@ -41,6 +41,12 @@ class Candidate(TypedDict):
     path: str
     source: str
     note: str
+    kind: str  # "saves" or "settings"
+    confidence: str  # "high", "medium", "low", or "" when the source doesn't say
+
+
+# First-launch setup, asked once per game: "new" until the player finishes or skips it.
+SETUP_STATES = ("new", "done", "skipped")
 
 
 class Game(TypedDict):
@@ -48,10 +54,14 @@ class Game(TypedDict):
     roots: list[str]
     candidates: list[Candidate]
     on_disk: str | None
+    setup: str
+    context: dict[str, object]
 
 
 class Settings(TypedDict):
     agent: str
+    first_launch_setup: bool
+    agent_binaries: dict[str, str]
 
 
 class State(TypedDict):
@@ -69,12 +79,36 @@ def default_state() -> State:
         profiles=[first],
         active_profile=first["id"],
         games={},
-        settings=Settings(agent="auto"),
+        settings=default_settings(),
     )
 
 
+def default_settings() -> Settings:
+    return Settings(agent="auto", first_launch_setup=True, agent_binaries={})
+
+
 def new_game(name: str) -> Game:
-    return Game(name=name, roots=[], candidates=[], on_disk=None)
+    return Game(name=name, roots=[], candidates=[], on_disk=None, setup="new", context={})
+
+
+def new_candidate(path: str, source: str, note: str, kind: str = "saves", confidence: str = "") -> Candidate:
+    return Candidate(path=path, source=source, note=note, kind=kind, confidence=confidence)
+
+
+def normalize(state: State) -> State:
+    """Fill fields added after a state file was written, so older files keep loading."""
+    settings = {**default_settings(), **state.get("settings", {})}
+    state["settings"] = settings  # type: ignore[typeddict-item]  # merged from the defaults above
+    for game in state["games"].values():
+        for key, value in new_game(game.get("name", "")).items():
+            game.setdefault(key, value)  # type: ignore[misc]  # same keys as Game
+        # A game managed before first-launch setup existed was configured by hand.
+        if game["roots"] and game["setup"] == "new":
+            game["setup"] = "done"
+        for candidate in game["candidates"]:
+            candidate.setdefault("kind", "saves")
+            candidate.setdefault("confidence", "")
+    return state
 
 
 def slugify(name: str) -> str:
@@ -120,7 +154,7 @@ class StateStore:
             return default_state()
         with self.path.open("r", encoding="utf-8") as handle:
             loaded: State = json.load(handle)
-        return loaded
+        return normalize(loaded)
 
     def write(self, state: State) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

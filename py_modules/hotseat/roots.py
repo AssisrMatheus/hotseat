@@ -59,16 +59,36 @@ def _shared_dirs(layout: SteamLayout, app_id: str) -> set[Path]:
     return {path.resolve() for path in shared}
 
 
-def validate_root(raw: str, layout: SteamLayout, app_id: str, data_dir: Path) -> str:
-    """Return the normalised root, or raise InvalidRootError saying why it can't be one."""
+def _is_shared_prefix_dir(path: Path) -> bool:
+    """Any Wine prefix's shared folders, wherever the prefix lives (Heroic, Lutris, Bottles…)."""
+    parts = path.parts
+    if "drive_c" not in parts:
+        return (path / "drive_c").is_dir()  # the prefix itself
+    index = len(parts) - 1 - parts[::-1].index("drive_c")
+    inside = parts[index + 1 :]
+    if len(inside) == 0 or inside in (("users",), ("users", "Public")):
+        return True
+    if len(inside) >= 2 and inside[0] == "users":
+        relative = "/".join(inside[2:])
+        return relative in PREFIX_SHARED_DIRS
+    return inside[0] in ("windows", "ProgramData") and len(inside) <= 1
+
+
+def validate_root(
+    raw: str, layout: SteamLayout, app_id: str, data_dir: Path, extra_bases: list[Path] | None = None
+) -> str:
+    """Return the normalised root, or raise InvalidRootError saying why it can't be one.
+
+    `extra_bases` are folders outside home and the Steam libraries that belong to this game (its
+    install folder on another drive, its prefix): saves may live there too."""
     path = Path(raw).expanduser()
     if not path.is_absolute():
         raise InvalidRootError(f"{raw} is not an absolute path.")
     resolved = path.resolve()
-    allowed_bases = [layout.home.resolve(), *layout.libraries]
+    allowed_bases = [layout.home.resolve(), *layout.libraries, *(base.resolve() for base in extra_bases or [])]
     if not any(is_within(resolved, base) for base in allowed_bases):
-        raise InvalidRootError(f"{resolved} is outside your home folder and Steam libraries.")
-    if resolved in _shared_dirs(layout, app_id):
+        raise InvalidRootError(f"{resolved} is outside your home folder, Steam libraries and this game's folders.")
+    if resolved in _shared_dirs(layout, app_id) or _is_shared_prefix_dir(resolved):
         raise InvalidRootError(f"{resolved} is shared by many games; pick the game's own folder inside it.")
     data = data_dir.resolve()
     if is_within(resolved, data) or is_within(data, resolved):

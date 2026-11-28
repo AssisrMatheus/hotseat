@@ -10,7 +10,8 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
-from . import discovery, running
+from . import agents, discovery, running
+from .context import GameContext, ShortcutDetails, build, from_dict
 from .errors import (
     DiscoveryError,
     GameNotManagedError,
@@ -76,7 +77,7 @@ class Engine:
                 app_id: {**game, "managed": bool(game["roots"])} for app_id, game in state["games"].items()
             },
             "settings": state["settings"],
-            "agents": discovery.available_agents(self.home),
+            "agents": agents.available(self.home, state["settings"]["agent_binaries"]),
             "ludusavi": discovery.ludusavi_command(self.home) is not None,
         }
 
@@ -125,8 +126,13 @@ class Engine:
             state["active_profile"] = profile_id
         return {"ok": True}
 
+    def set_first_launch_setup(self, enabled: bool) -> dict[str, object]:
+        with self.store.transaction() as state:
+            state["settings"]["first_launch_setup"] = bool(enabled)
+        return {"ok": True}
+
     def set_agent(self, agent: str) -> dict[str, object]:
-        if agent not in ("auto", *discovery.AGENT_NAMES):
+        if agent not in ("auto", *agents.AGENT_ORDER):
             raise DiscoveryError(f"Unknown agent {agent}.")
         with self.store.transaction() as state:
             state["settings"]["agent"] = agent
@@ -168,7 +174,9 @@ class Engine:
             found = 0
             if discovery.baseline_path(self.data_dir, app_id).exists():
                 try:
-                    found = _merge_candidates(game, discovery.discover_session(app_id, self.layout, self.data_dir))
+                    found = _merge_candidates(
+                        game, discovery.discover_session(self._context(app_id, game), self.layout, self.data_dir)
+                    )
                 except DiscoveryError as error:
                     logger.warning("session diff for %s failed: %s", app_id, error)
         return {"ok": True, "managed": bool(game["roots"]), "commit": commit, "candidates": found}
@@ -194,36 +202,105 @@ class Engine:
 
     # --- games and discovery ----------------------------------------------------------------
 
-    def track_game(self, app_id: str, name: str) -> dict[str, object]:
-        with self.store.transaction() as state:
-            if app_id not in state["games"]:
-                state["games"][app_id] = new_game(name or self.layout.installed_app_name(app_id) or app_id)
-        return {"ok": True}
+    def _context(self, app_id: str, game: Game | None) -> GameContext:
+        if game is not None and game["context"]:
+            return from_dict(game["context"])
+        return build(app_id, ShortcutDetails(name=game["name"]) if game else ShortcutDetails(), self.layout)
 
-    def discover(self, app_id: str, source: str) -> dict[str, object]:
+    def track_game(self, app_id: str, details: ShortcutDetails) -> dict[str, object]:
+        """Record a game and what Steam knows about where it lives. Refreshes the context each time,
+        since a shortcut's target or prefix can change."""
+        context = build(app_id, details, self.layout)
+        with self.store.transaction() as state:
+            game = state["games"].setdefault(app_id, new_game(context.name))
+            game["context"] = context.to_dict()
+            if details.get("name"):
+                game["name"] = context.name
+        return {"ok": True, "context": context.to_dict()}
+
+    def discover(self, app_id: str, source: str, token: agents.CancelToken | None = None) -> dict[str, object]:
         """Run one discovery source. Results only ever become candidates (S3, S7)."""
         with self.store.locked():
             state = self.store.read()
-        name = state["games"].get(app_id, new_game(app_id))["name"]
+        game = state["games"].get(app_id)
+        context = self._context(app_id, game)
+        notes = ""
         if source == "ludusavi":
-            found = discovery.discover_ludusavi(app_id, self.layout, self.data_dir)
+            found = discovery.discover_ludusavi(context, self.layout, self.data_dir)
         elif source == "agent":
-            found = discovery.discover_agent(app_id, name, state["settings"]["agent"], self.layout, self.data_dir)
+            settings = state["settings"]
+            found, notes = discovery.discover_agent(
+                context, settings["agent"], settings["agent_binaries"], self.layout, self.data_dir,
+                token or agents.CancelToken(),
+            )  # fmt: skip
         elif source == "session":
-            count = discovery.record_baseline(app_id, self.layout, self.data_dir)
-            self.track_game(app_id, name)
-            return {"ok": True, "added": 0, "baseline_files": count}
+            count = discovery.record_baseline(context, self.layout, self.data_dir)
+            self.track_game(app_id, ShortcutDetails(name=context.name))
+            return {"ok": True, "added": 0, "notes": "", "baseline_files": count}
         else:
             raise DiscoveryError(f"Unknown discovery source {source}.")
         with self.store.transaction() as state:
-            game = state["games"].setdefault(app_id, new_game(name))
+            game = state["games"].setdefault(app_id, new_game(context.name))
+            if not game["context"]:
+                game["context"] = context.to_dict()
             added = _merge_candidates(game, found)
-        return {"ok": True, "added": added}
+        return {"ok": True, "added": added, "notes": notes}
+
+    def find_saves(self, app_id: str, token: agents.CancelToken | None = None) -> dict[str, object]:
+        """First-launch search: the best source first, the next one only if it found nothing.
+        Steam games try Ludusavi (fast, exact) before an agent; non-Steam games, which Ludusavi
+        can only match by title, go to the agent first."""
+        with self.store.locked():
+            state = self.store.read()
+        context = self._context(app_id, state["games"].get(app_id))
+        has_agent = bool(agents.available(self.home, state["settings"]["agent_binaries"]))
+        has_ludusavi = discovery.ludusavi_command(self.home) is not None
+        order = ["agent", "ludusavi"] if context.kind == "non-steam" else ["ludusavi", "agent"]
+        sources = [s for s in order if (s == "agent" and has_agent) or (s == "ludusavi" and has_ludusavi)]
+        tried: list[str] = []
+        notes: list[str] = []
+        errors: list[str] = []
+        for source in sources:
+            if token is not None and token.cancelled:
+                break
+            tried.append(source)
+            try:
+                result = self.discover(app_id, source, token)
+            except DiscoveryError as error:
+                errors.append(f"{source}: {error}")
+                continue
+            if result.get("notes"):
+                notes.append(str(result["notes"]))
+            with self.store.locked():
+                candidates = self.store.read()["games"][app_id]["candidates"]
+            if candidates:
+                break
+        with self.store.locked():
+            game = self.store.read()["games"].get(app_id)
+        return {
+            "ok": True,
+            "candidates": game["candidates"] if game else [],
+            "tried": tried,
+            "notes": "\n".join(notes),
+            "errors": errors,
+        }
+
+    def finish_setup(self, app_id: str, outcome: str) -> dict[str, object]:
+        """Mark first-launch setup as answered, so it's never asked again for this game."""
+        if outcome not in ("done", "skipped"):
+            raise DiscoveryError(f"Unknown setup outcome {outcome}.")
+        with self.store.transaction() as state:
+            game = state["games"].setdefault(app_id, new_game(self.layout.installed_app_name(app_id) or app_id))
+            game["setup"] = outcome
+        return {"ok": True}
 
     def confirm_roots(self, app_id: str, paths: list[str], owner: str) -> dict[str, object]:
         """Start (or change) managing a game. The files on disk now are `owner`'s; they're committed
         under the old roots first, then under the new ones."""
-        validated = [validate_root(path, self.layout, app_id, self.data_dir) for path in paths]
+        with self.store.locked():
+            context = self._context(app_id, self.store.read()["games"].get(app_id))
+        bases = context.allowed_bases()
+        validated = [validate_root(path, self.layout, app_id, self.data_dir, bases) for path in paths]
         roots = collapse(validated)
         if len(roots) != len(validated):
             raise InvalidRootError("Two of the folders overlap; keep only the outer one.")
@@ -238,13 +315,16 @@ class Engine:
                 self._snapshot(app_id, game, game["on_disk"] or UNASSIGNED_PROFILE, "before changing folders")
             game["roots"] = roots
             game["on_disk"] = owner
+            game["setup"] = "done"
             game["candidates"] = [c for c in game["candidates"] if c["path"] not in roots]
             commit = self._snapshot(app_id, game, owner, "started managing")
         return {"ok": True, "commit": commit}
 
     def widen_candidate(self, app_id: str, path: str) -> dict[str, object]:
         """Replace a candidate with its parent folder, when a source picked one level too deep."""
-        parent = validate_root(str(Path(path).parent), self.layout, app_id, self.data_dir)
+        with self.store.locked():
+            context = self._context(app_id, self.store.read()["games"].get(app_id))
+        parent = validate_root(str(Path(path).parent), self.layout, app_id, self.data_dir, context.allowed_bases())
         with self.store.transaction() as state:
             game = state["games"].get(app_id)
             if game is not None:
@@ -252,6 +332,7 @@ class Engine:
                     if candidate["path"] == path:
                         candidate["path"] = parent
                         candidate["note"] = f"Widened from {Path(path).name}/."
+                        candidate["confidence"] = "low"
                 # Widening can make two candidates equal or nested; keep one entry per outer folder.
                 kept = set(collapse([c["path"] for c in game["candidates"]]))
                 unique: dict[str, Candidate] = {}

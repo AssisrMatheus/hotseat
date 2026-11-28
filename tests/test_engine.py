@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from hotseat.errors import InvalidProfileError, InvalidRootError
-from hotseat.state import Candidate
+from hotseat.state import new_candidate
 
 from .fixtures import APP_ID, GAME_NAME, MachineTestCase
 
@@ -11,10 +11,10 @@ class EngineTests(MachineTestCase):
         """Invariant S3."""
         self.machine.write_save("slot1.sav", "dad's progress")
         kid = self.engine.add_profile("Kid")["profile"]["id"]  # type: ignore[index]
-        self.engine.track_game(APP_ID, GAME_NAME)
+        self.engine.track_game(APP_ID, {"name": GAME_NAME})
         with self.engine.store.transaction() as state:
             state["games"][APP_ID]["candidates"].append(
-                Candidate(path=str(self.machine.save_root), source="agent:claude", note="")
+                new_candidate(str(self.machine.save_root), "agent:claude", "")
             )
         result = self.engine.prepare_launch(APP_ID, kid)
         self.assertEqual(result, {"ok": True, "managed": False, "swapped": False})
@@ -69,11 +69,11 @@ class EngineTests(MachineTestCase):
         self.assertEqual(self.engine.overview()["games"][APP_ID]["name"], GAME_NAME)  # type: ignore[index]
 
     def test_widening_a_candidate_merges_it_with_its_siblings(self) -> None:
-        self.engine.track_game(APP_ID, GAME_NAME)
+        self.engine.track_game(APP_ID, {"name": GAME_NAME})
         with self.engine.store.transaction() as state:
             state["games"][APP_ID]["candidates"] += [
-                Candidate(path=str(self.machine.save_root / "slots"), source="session", note=""),
-                Candidate(path=str(self.machine.save_root / "config"), source="session", note=""),
+                new_candidate(str(self.machine.save_root / "slots"), "session", ""),
+                new_candidate(str(self.machine.save_root / "config"), "session", ""),
             ]
         self.engine.widen_candidate(APP_ID, str(self.machine.save_root / "slots"))
         game = self.engine.overview()["games"][APP_ID]  # type: ignore[index]

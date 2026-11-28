@@ -1,58 +1,76 @@
 from __future__ import annotations
 
-import json
 import os
-from pathlib import Path
 from unittest import mock
 
 from hotseat import discovery
+from hotseat.errors import DiscoveryError
 
-from .fixtures import APP_ID, MachineTestCase
+from . import fake_agents
+from .fixtures import APP_ID, SHORTCUT_ID, MachineTestCase
 
 
 class DiscoveryTests(MachineTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self._env = mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"})
+        self._env.start()
+        self.bin = self.machine.home / ".local" / "bin"
+
+    def tearDown(self) -> None:
+        self._env.stop()
+        super().tearDown()
+
     def test_agent_output_only_produces_candidates(self) -> None:
         """Invariant S7: an agent's answer becomes candidates; nothing is managed or written."""
-        bin_dir = self.machine.home / ".local" / "bin"
-        bin_dir.mkdir(parents=True)
-        answer = {"paths": [
-            {"path": str(self.machine.save_root), "reason": "PCGamingWiki"},
-            {"path": str(self.machine.prefix_user / "AppData"), "reason": "too broad"},
-            {"path": "/etc", "reason": "outside home"},
-            {"path": str(self.machine.home / "missing"), "reason": "doesn't exist"},
+        def entry(path: object) -> dict[str, str]:
+            return {"path": str(path), "kind": "saves", "confidence": "high", "reason": "r", "source_url": ""}
+
+        reply = {"game": "Hollow Lands", "notes": "Cloud saves exist too.", "paths": [
+            entry(self.machine.shortcut_save_root),
+            entry(self.machine.shortcut_user / "AppData"),   # too broad
+            entry("/etc"),                                    # outside allowed places
+            entry(self.machine.home / "missing"),             # doesn't exist
         ]}  # fmt: skip
-        reply = bin_dir / "reply.json"
-        reply.write_text(json.dumps({"result": json.dumps(answer)}), encoding="utf-8")
-        fake = bin_dir / "claude"
-        fake.write_text(f"#!/bin/sh\ncat '{reply}'\n", encoding="utf-8")
-        fake.chmod(0o755)
-        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
-            result = self.engine.discover(APP_ID, "agent")
+        fake_agents.install(self.bin, "claude", fake_agents.CLAUDE, reply)
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        result = self.engine.discover(SHORTCUT_ID, "agent")
         self.assertEqual(result["added"], 1)
-        game = self.engine.overview()["games"][APP_ID]  # type: ignore[index]
-        self.assertEqual([c["path"] for c in game["candidates"]], [str(self.machine.save_root)])
+        self.assertEqual(result["notes"], "Cloud saves exist too.")
+        game = self.engine.overview()["games"][SHORTCUT_ID]  # type: ignore[index]
+        self.assertEqual([c["path"] for c in game["candidates"]], [str(self.machine.shortcut_save_root)])
+        self.assertEqual(game["candidates"][0]["confidence"], "high")
         self.assertEqual(game["roots"], [])
         self.assertFalse(game["managed"])
 
-    def test_agents_get_no_tool_that_can_write(self) -> None:
-        bin_dir = self.machine.home / ".local" / "bin"
-        bin_dir.mkdir(parents=True)
-        for name in ("claude", "codex"):
-            (bin_dir / name).write_text("#!/bin/sh\n", encoding="utf-8")
-            (bin_dir / name).chmod(0o755)
-        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
-            claude = discovery.agent_command("claude", self.machine.home, "p", Path("/tmp/x"))
-            codex = discovery.agent_command("codex", self.machine.home, "p", Path("/tmp/x"))
-        tools = claude[claude.index("--tools") + 1].split(",")
-        self.assertFalse({"Bash", "Edit", "Write", "NotebookEdit"} & set(tools))
-        self.assertEqual(codex[codex.index("--sandbox") + 1], "read-only")
+    def test_first_launch_asks_the_agent_first_for_a_non_steam_game(self) -> None:
+        reply = {"game": "Hollow Lands", "notes": "", "paths": [{"path": str(self.machine.shortcut_save_root),
+                 "kind": "saves", "confidence": "high", "reason": "r", "source_url": ""}]}  # fmt: skip
+        fake_agents.install(self.bin, "claude", fake_agents.CLAUDE, reply)
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        with mock.patch.object(discovery, "ludusavi_command", return_value=["ludusavi"]), \
+                mock.patch.object(discovery, "discover_ludusavi", return_value=[]) as ludusavi:  # fmt: skip
+            result = self.engine.find_saves(SHORTCUT_ID)
+        self.assertEqual(result["tried"], ["agent"])
+        ludusavi.assert_not_called()
+        self.assertEqual(len(result["candidates"]), 1)  # type: ignore[arg-type]
 
-    def test_agent_answers_are_parsed_from_prose_or_envelopes(self) -> None:
-        paths = {"paths": [{"path": "/a", "reason": "r"}]}
-        self.assertEqual(discovery.parse_agent_output(json.dumps(paths)), ["/a"])
-        self.assertEqual(discovery.parse_agent_output("Here you go:\n" + json.dumps(paths) + "\nbye"), ["/a"])
-        self.assertEqual(discovery.parse_agent_output(json.dumps({"structured_output": paths})), ["/a"])
-        self.assertEqual(discovery.parse_agent_output("no json here"), [])
+    def test_setup_is_asked_once(self) -> None:
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        self.assertEqual(self.engine.overview()["games"][SHORTCUT_ID]["setup"], "new")  # type: ignore[index]
+        self.engine.finish_setup(SHORTCUT_ID, "skipped")
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        self.assertEqual(self.engine.overview()["games"][SHORTCUT_ID]["setup"], "skipped")  # type: ignore[index]
+
+    def test_a_non_steam_game_can_be_managed_and_swapped(self) -> None:
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        dad = str(self.engine.overview()["active_profile"])
+        kid = self.engine.add_profile("Kid")["profile"]["id"]  # type: ignore[index]
+        self.engine.confirm_roots(SHORTCUT_ID, [str(self.machine.shortcut_save_root)], dad)
+        self.engine.prepare_launch(SHORTCUT_ID, kid)
+        self.assertFalse((self.machine.shortcut_save_root / "slot0.sav").exists())
+        self.engine.prepare_launch(SHORTCUT_ID, dad)
+        self.assertEqual(self.read(self.machine.shortcut_save_root / "slot0.sav"), "hollow progress")
 
     def test_session_diff_proposes_the_folders_the_game_wrote_to(self) -> None:
         self.machine.write_save("old.sav", "before")
@@ -65,7 +83,12 @@ class DiscoveryTests(MachineTestCase):
         self.assertEqual([c["path"] for c in game["candidates"]], [str(self.machine.save_root / "slots")])
 
     def test_missing_ludusavi_is_reported_not_crashed(self) -> None:
-        from hotseat.errors import DiscoveryError
-
         with mock.patch.object(discovery, "ludusavi_command", return_value=None), self.assertRaises(DiscoveryError):
             self.engine.discover(APP_ID, "ludusavi")
+
+    def test_ludusavi_looks_up_a_non_steam_game_by_title(self) -> None:
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        with mock.patch.object(discovery, "ludusavi_command", return_value=["ludusavi"]), \
+                mock.patch.object(discovery, "_run_json", return_value={}) as run:  # fmt: skip
+            self.engine.discover(SHORTCUT_ID, "ludusavi")
+        self.assertEqual(run.call_args_list[0].args[0][-2:], ["--normalized", "Hollow Lands"])

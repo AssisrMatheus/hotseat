@@ -1,13 +1,15 @@
 """Finding a game's save folders. Every source only proposes candidates (invariants S3 and S7).
 
-Three sources, in the order the UI offers them:
+Three sources:
 
 1. Ludusavi, when installed. Its manifest is built from PCGamingWiki and already maps Windows paths
-   into Proton prefixes, so it is the most reliable source. https://github.com/mtkennerly/ludusavi
-2. A session diff: files that changed under the likely places while the game ran. Catches games
-   Ludusavi doesn't know.
-3. An AI agent (Claude Code or Codex, headless). It searches the web, may read the disk, and must
-   answer with JSON. It gets no tool that can write files.
+   into Proton prefixes. It matches Steam games by app id and non-Steam games only by title.
+   https://github.com/mtkennerly/ludusavi
+2. An AI agent (Claude Code, Codex or Antigravity), headless and read-only, run by `agents.py`.
+   The one that shines for non-Steam games: it reads the executable path and launcher configs,
+   searches the web and checks the disk.
+3. A session diff: files that changed under the game's prefix, install folder and the usual
+   Linux places while it ran. Catches what the other two miss.
 """
 
 from __future__ import annotations
@@ -18,25 +20,23 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import agents
+from .context import GameContext
 from .errors import DiscoveryError, InvalidRootError
 from .fsops import is_within
 from .roots import collapse, validate_root
-from .state import Candidate
-from .steam import SteamLayout
+from .state import Candidate, new_candidate
+from .steam import SteamLayout, is_shortcut
 
 logger = logging.getLogger("hotseat")
 
 LUDUSAVI_TIMEOUT_SECONDS = 180
-AGENT_TIMEOUT_SECONDS = 600
+FLATPAK_INFO_TIMEOUT_SECONDS = 30
 SCAN_MAX_DEPTH = 7
 SCAN_MAX_FILES = 250_000
-AGENT_LISTING_MAX_ENTRIES = 400
-AGENT_LISTING_DEPTH = 3
-AGENT_NAMES = ("claude", "codex")
 
 # Paths that change on every launch of any game and are never saves.
 NOISE_PATTERNS = (
@@ -51,26 +51,20 @@ NOISE_PATTERNS = (
 HOME_SCAN_EXCLUDES = (".local/share/Steam", ".local/share/Trash", ".local/share/flatpak", ".steam", ".cache", ".var")
 
 
-def _which(name: str, home: Path) -> str | None:
-    """`shutil.which`, plus the user-level folders the Decky backend's PATH usually lacks."""
-    found = shutil.which(name)
-    if found:
-        return found
-    for folder in (".local/bin", ".cargo/bin", ".npm-global/bin", ".claude/local", ".bun/bin"):
-        candidate = home / folder / name
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    return None
-
-
-def _candidates(paths: list[str], source: str, note: str, layout: SteamLayout, app_id: str, data_dir: Path) -> list[Candidate]:
-    valid: list[str] = []
-    for raw in paths:
+def _candidates(found: list[Candidate], layout: SteamLayout, context: GameContext, data_dir: Path) -> list[Candidate]:
+    """Validate every proposed path (S3) and drop nested duplicates, keeping the outer folder."""
+    valid: dict[str, Candidate] = {}
+    for candidate in found:
         try:
-            valid.append(validate_root(raw, layout, app_id, data_dir))
+            path = validate_root(candidate["path"], layout, context.app_id, data_dir, context.allowed_bases())
         except InvalidRootError as error:
-            logger.info("discovery(%s): dropped %s: %s", source, raw, error)
-    return [Candidate(path=path, source=source, note=note) for path in collapse(valid)]
+            logger.info("discovery(%s): dropped %s: %s", candidate["source"], candidate["path"], error)
+            continue
+        if path not in valid:
+            valid[path] = new_candidate(
+                path, candidate["source"], candidate["note"], candidate["kind"], candidate["confidence"]
+            )
+    return [valid[path] for path in collapse(list(valid))]
 
 
 def _parent_dirs(files: list[str]) -> list[str]:
@@ -81,14 +75,15 @@ def _parent_dirs(files: list[str]) -> list[str]:
 
 
 def ludusavi_command(home: Path) -> list[str] | None:
-    binary = _which("ludusavi", home)
+    binary = agents.resolve_binary("ludusavi", home)
     if binary:
         return [binary]
     flatpak = shutil.which("flatpak")
     if flatpak:
         listed = subprocess.run(
-            [flatpak, "info", "com.github.mtkennerly.ludusavi"], capture_output=True, text=True, check=False, timeout=30
-        )
+            [flatpak, "info", "com.github.mtkennerly.ludusavi"],
+            capture_output=True, text=True, check=False, timeout=FLATPAK_INFO_TIMEOUT_SECONDS,
+        )  # fmt: skip
         if listed.returncode == 0:
             return [flatpak, "run", "com.github.mtkennerly.ludusavi"]
     return None
@@ -99,37 +94,41 @@ def _run_json(command: list[str], timeout: int) -> dict[str, object]:
         result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise DiscoveryError(f"{Path(command[0]).name} could not run: {error}") from error
+    if not result.stdout.strip():
+        # `ludusavi find` exits non-zero with no output when nothing matches.
+        if result.returncode != 0 and "find" in command:
+            return {}
+        raise DiscoveryError(f"Ludusavi returned nothing: {result.stderr.strip()[:300]}")
     try:
         parsed = json.loads(result.stdout)
     except json.JSONDecodeError as error:
-        raise DiscoveryError(f"{Path(command[0]).name} returned no JSON: {result.stderr.strip()[:300]}") from error
+        raise DiscoveryError(f"Ludusavi returned no JSON: {result.stderr.strip()[:300]}") from error
     if not isinstance(parsed, dict):
         raise DiscoveryError("Ludusavi returned an unexpected shape.")
     return parsed
 
 
-def discover_ludusavi(app_id: str, layout: SteamLayout, data_dir: Path) -> list[Candidate]:
+def discover_ludusavi(context: GameContext, layout: SteamLayout, data_dir: Path) -> list[Candidate]:
     command = ludusavi_command(layout.home)
     if command is None:
         raise DiscoveryError("Ludusavi isn't installed. Install it from Discover (Flatpak) or put it on PATH.")
-    found = _run_json([*command, "find", "--api", "--steam-id", app_id], LUDUSAVI_TIMEOUT_SECONDS)
-    games = found.get("games")
+    # A shortcut's app id means nothing to Ludusavi; its title is the best key it has.
+    lookup = ["--normalized", context.name] if is_shortcut(context.app_id) else ["--steam-id", context.app_id]
+    games = _run_json([*command, "find", "--api", *lookup], LUDUSAVI_TIMEOUT_SECONDS).get("games")
     if not isinstance(games, dict) or not games:
         return []
     title = next(iter(games))
-    preview = [*command, "backup", "--preview", "--api", "--force", "--no-cloud-sync", title]
-    prefix = layout.prefix_for(app_id)
-    if prefix is not None:
-        preview[len(command) + 1 : len(command) + 1] = ["--wine-prefix", str(prefix)]
-    output = _run_json(preview, LUDUSAVI_TIMEOUT_SECONDS)
-    game = output.get("games", {})
+    prefixes = [arg for prefix in context.prefixes[:1] for arg in ("--wine-prefix", prefix)]
+    preview = [*command, "backup", "--preview", "--api", "--force", "--no-cloud-sync", *prefixes, title]
+    game = _run_json(preview, LUDUSAVI_TIMEOUT_SECONDS).get("games")
     files: list[str] = []
     if isinstance(game, dict):
         entry = game.get(title)
         if isinstance(entry, dict) and isinstance(entry.get("files"), dict):
             files = list(entry["files"].keys())
     note = f"Ludusavi knows this game as “{title}”."
-    return _candidates(_parent_dirs(files), "ludusavi", note, layout, app_id, data_dir)
+    proposed = [new_candidate(path, "ludusavi", note, confidence="high") for path in _parent_dirs(files)]
+    return _candidates(proposed, layout, context, data_dir)
 
 
 # --- Session diff ---------------------------------------------------------------------------
@@ -141,12 +140,11 @@ class ScanArea:
     excludes: tuple[Path, ...] = ()
 
 
-def scan_areas(app_id: str, layout: SteamLayout) -> list[ScanArea]:
-    areas: list[ScanArea] = []
-    prefix = layout.prefix_for(app_id)
-    if prefix is not None:
-        areas.append(ScanArea(prefix / "drive_c" / "users" / "steamuser"))
-    areas.extend(ScanArea(folder) for folder in layout.userdata_dirs_for(app_id))
+def scan_areas(context: GameContext, layout: SteamLayout) -> list[ScanArea]:
+    areas = [ScanArea(Path(prefix) / "drive_c" / "users") for prefix in context.prefixes]
+    areas.extend(ScanArea(Path(folder)) for folder in context.steam_cloud_dirs)
+    if context.install_dir:
+        areas.append(ScanArea(Path(context.install_dir)))
     excludes = tuple(layout.home / relative for relative in HOME_SCAN_EXCLUDES) + layout.roots
     for relative in (".local/share", ".config", "Documents"):
         areas.append(ScanArea(layout.home / relative, excludes))
@@ -182,172 +180,54 @@ def baseline_path(data_dir: Path, app_id: str) -> Path:
     return data_dir / "baselines" / f"{app_id}.json"
 
 
-def record_baseline(app_id: str, layout: SteamLayout, data_dir: Path) -> int:
-    snapshot = scan(scan_areas(app_id, layout), data_dir)
-    target = baseline_path(data_dir, app_id)
+def record_baseline(context: GameContext, layout: SteamLayout, data_dir: Path) -> int:
+    snapshot = scan(scan_areas(context, layout), data_dir)
+    target = baseline_path(data_dir, context.app_id)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(snapshot), encoding="utf-8")
     return len(snapshot)
 
 
-def changed_since_baseline(app_id: str, layout: SteamLayout, data_dir: Path) -> list[str]:
-    source = baseline_path(data_dir, app_id)
+def changed_since_baseline(context: GameContext, layout: SteamLayout, data_dir: Path) -> list[str]:
+    source = baseline_path(data_dir, context.app_id)
     if not source.exists():
         raise DiscoveryError("No baseline was recorded before the session.")
     before: dict[str, list[int]] = json.loads(source.read_text(encoding="utf-8"))
-    after = scan(scan_areas(app_id, layout), data_dir)
+    after = scan(scan_areas(context, layout), data_dir)
     changed = [path for path, stamp in after.items() if before.get(path) != stamp]
     return [path for path in changed if not any(pattern.search(path) for pattern in NOISE_PATTERNS)]
 
 
-def discover_session(app_id: str, layout: SteamLayout, data_dir: Path) -> list[Candidate]:
-    changed = changed_since_baseline(app_id, layout, data_dir)
-    baseline_path(data_dir, app_id).unlink(missing_ok=True)
+def discover_session(context: GameContext, layout: SteamLayout, data_dir: Path) -> list[Candidate]:
+    changed = changed_since_baseline(context, layout, data_dir)
+    baseline_path(data_dir, context.app_id).unlink(missing_ok=True)
     note = f"{len(changed)} file(s) changed here during the last session."
-    return _candidates(_parent_dirs(changed), "session", note, layout, app_id, data_dir)
+    proposed = [new_candidate(path, "session", note, confidence="medium") for path in _parent_dirs(changed)]
+    return _candidates(proposed, layout, context, data_dir)
 
 
 # --- AI agent -------------------------------------------------------------------------------
 
-AGENT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "paths": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {"path": {"type": "string"}, "reason": {"type": "string"}},
-                "required": ["path", "reason"],
-            },
-        }
-    },
-    "required": ["paths"],
-}
 
-
-def _listing(root: Path) -> list[str]:
-    entries: list[str] = []
-    base_depth = len(root.parts)
-    for dirpath, dirnames, _ in os.walk(root, followlinks=False):
-        current = Path(dirpath)
-        if len(current.parts) - base_depth >= AGENT_LISTING_DEPTH:
-            dirnames.clear()
-        entries.extend(str(current / name) + "/" for name in sorted(dirnames))
-        if len(entries) >= AGENT_LISTING_MAX_ENTRIES:
-            break
-    return entries[:AGENT_LISTING_MAX_ENTRIES]
-
-
-def agent_prompt(app_id: str, name: str, layout: SteamLayout) -> str:
-    prefix = layout.prefix_for(app_id)
-    userdata = layout.userdata_dirs_for(app_id)
-    lines = [
-        f"Find where the game “{name}” (Steam app id {app_id}) keeps its save files on this Linux machine.",
-        "Search the web (PCGamingWiki first) for its save location on Windows and Linux, then map it",
-        "to the real folders below. Only answer with folders that hold this game's saves, never a",
-        "folder shared by many games (AppData, Documents, the prefix itself).",
-        "",
-        f"Home: {layout.home}",
-        f"Proton prefix (folder containing drive_c): {prefix or 'none: the game may be native Linux'}",
-        "Steam Cloud local folders for this game: " + (", ".join(map(str, userdata)) or "none"),
+def discover_agent(
+    context: GameContext,
+    kind: str,
+    overrides: dict[str, str],
+    layout: SteamLayout,
+    data_dir: Path,
+    token: agents.CancelToken,
+) -> tuple[list[Candidate], str]:
+    """Ask an agent; return its validated candidates and its notes for the player."""
+    answer = agents.ask(kind, context, layout.home, overrides, token)
+    proposed = [
+        new_candidate(
+            found.path,
+            f"agent:{kind}",
+            " ".join(part for part in (found.reason, found.source_url) if part),
+            kind=found.kind,
+            confidence=found.confidence,
+        )
+        for found in answer.paths
+        if Path(found.path).exists()  # the prompt asks for verified folders; hold it to that
     ]
-    if prefix is not None:
-        lines += ["", "Existing folders in the prefix's user folder:"]
-        lines += _listing(prefix / "drive_c" / "users" / "steamuser")
-    lines += [
-        "",
-        'Answer with JSON only: {"paths": [{"path": "<absolute path on this machine>", "reason": "<short>"}]}.',
-        "Only include paths that exist on this machine. Do not create, change or delete any file.",
-    ]
-    return "\n".join(lines)
-
-
-def agent_command(kind: str, home: Path, prompt: str, output_file: Path) -> list[str]:
-    """The headless command for each agent. Neither gets a tool that can write (invariant S7)."""
-    if kind == "claude":
-        binary = _which("claude", home)
-        if binary:
-            return [
-                binary, "-p", prompt,
-                "--output-format", "json",
-                "--json-schema", json.dumps(AGENT_SCHEMA),
-                "--tools", "WebSearch,WebFetch,Read,Glob,Grep",
-            ]  # fmt: skip
-    if kind == "codex":
-        binary = _which("codex", home)
-        if binary:
-            return [
-                binary, "--search", "exec",
-                "--sandbox", "read-only",
-                "--skip-git-repo-check",
-                "--ephemeral",
-                "--output-last-message", str(output_file),
-                prompt,
-            ]  # fmt: skip
-    raise DiscoveryError(f"The {kind} CLI isn't installed or isn't on PATH.")
-
-
-def available_agents(home: Path) -> list[str]:
-    return [name for name in AGENT_NAMES if _which(name, home)]
-
-
-def parse_agent_output(text: str) -> list[str]:
-    """Pull the `paths` list out of an agent's answer, tolerating prose or a JSON envelope around it."""
-    candidates: list[object] = []
-    try:
-        candidates.append(json.loads(text))
-    except json.JSONDecodeError:
-        pass
-    candidates.extend(_json_objects(text))
-    for parsed in candidates:
-        if isinstance(parsed, dict):
-            # Claude's `--output-format json` envelope carries the answer in one of these.
-            for key in ("structured_output", "result"):
-                inner = parsed.get(key)
-                if isinstance(inner, str):
-                    found = parse_agent_output(inner)
-                    if found:
-                        return found
-                elif isinstance(inner, dict):
-                    parsed = inner
-                    break
-            paths = parsed.get("paths")
-            if isinstance(paths, list):
-                return [item["path"] for item in paths if isinstance(item, dict) and isinstance(item.get("path"), str)]
-    return []
-
-
-def _json_objects(text: str) -> list[object]:
-    found: list[object] = []
-    decoder = json.JSONDecoder()
-    index = text.find("{")
-    while index != -1:
-        try:
-            parsed, end = decoder.raw_decode(text, index)
-            found.append(parsed)
-            index = text.find("{", end)
-        except json.JSONDecodeError:
-            index = text.find("{", index + 1)
-    return found
-
-
-def discover_agent(app_id: str, name: str, kind: str, layout: SteamLayout, data_dir: Path) -> list[Candidate]:
-    if kind == "auto":
-        agents = available_agents(layout.home)
-        if not agents:
-            raise DiscoveryError("Neither the claude nor the codex CLI is installed.")
-        kind = agents[0]
-    with tempfile.TemporaryDirectory(prefix="hotseat-agent-") as workdir:
-        output_file = Path(workdir) / "answer.txt"
-        command = agent_command(kind, layout.home, agent_prompt(app_id, name, layout), output_file)
-        try:
-            result = subprocess.run(
-                command, cwd=workdir, capture_output=True, text=True, timeout=AGENT_TIMEOUT_SECONDS, check=False
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise DiscoveryError(f"The {kind} agent didn't finish: {error}") from error
-        text = output_file.read_text(encoding="utf-8") if output_file.exists() else result.stdout
-    paths = [path for path in parse_agent_output(text) if Path(path).exists()]
-    if not paths and result.returncode != 0:
-        raise DiscoveryError(f"The {kind} agent failed: {result.stderr.strip()[:300]}")
-    return _candidates(paths, f"agent:{kind}", f"Suggested by {kind}.", layout, app_id, data_dir)
+    return _candidates(proposed, layout, context, data_dir), answer.notes

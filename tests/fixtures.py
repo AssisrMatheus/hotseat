@@ -14,6 +14,9 @@ from hotseat.steam import detect
 
 APP_ID = "4242"
 GAME_NAME = "Test Quest"
+# A non-Steam shortcut: a Heroic-installed game with its own prefix under ~/Games/Heroic.
+SHORTCUT_ID = "3123456789"
+SHORTCUT_NAME = "Hollow Lands"
 
 
 class FakeMachine:
@@ -34,6 +37,25 @@ class FakeMachine:
         self.save_root.mkdir(parents=True)
         self.cloud_root = self.steam / "userdata" / "12345" / APP_ID / "remote"
         self.cloud_root.mkdir(parents=True)
+
+        heroic = self.home / "Games" / "Heroic"
+        self.shortcut_install = heroic / "HollowLands"
+        self.shortcut_install.mkdir(parents=True)
+        (self.shortcut_install / "Hollow.exe").write_text("MZ", encoding="utf-8")
+        self.shortcut_prefix = heroic / "Prefixes" / "default" / "Hollow Lands"
+        self.shortcut_user = self.shortcut_prefix / "drive_c" / "users" / "steamuser"
+        self.shortcut_save_root = self.shortcut_user / "AppData" / "LocalLow" / "Moth" / "HollowLands"
+        self.shortcut_save_root.mkdir(parents=True)
+        (self.shortcut_save_root / "slot0.sav").write_text("hollow progress", encoding="utf-8")
+
+    def shortcut_details(self) -> dict[str, str]:
+        return {
+            "name": SHORTCUT_NAME,
+            "exe": f'"{self.shortcut_install / "Hollow.exe"}"',
+            "start_dir": f'"{self.shortcut_install}"',
+            "launch_options": f'WINEPREFIX="{self.shortcut_prefix}" %command%',
+            "compat_tool": "proton_9",
+        }
 
     def write_save(self, relative: str, content: str, root: Path | None = None) -> Path:
         path = (root or self.save_root) / relative
