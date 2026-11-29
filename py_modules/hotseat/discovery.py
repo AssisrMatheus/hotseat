@@ -28,7 +28,7 @@ from . import agents
 from .context import GameContext
 from .errors import DiscoveryError, InvalidRootError
 from .fsops import is_within
-from .roots import collapse, validate_root
+from .roots import collapse, game_files, holds_game, validate_root
 from .selection import clean
 from .state import Candidate, new_candidate
 from .steam import SteamLayout, is_shortcut
@@ -56,8 +56,11 @@ HOME_SCAN_EXCLUDES = (".local/share/Steam", ".local/share/Trash", ".local/share/
 def _candidates(
     found: list[Candidate], layout: SteamLayout, context: GameContext, protected: Sequence[Path]
 ) -> list[Candidate]:
-    """Validate every proposed path (S3) and drop nested duplicates, keeping the outer folder."""
+    """Validate every proposed path (S3) and drop nested duplicates, keeping the outer folder. A
+    folder that holds the game itself is kept only with file patterns: without them it could
+    never be confirmed (S8), so offering it would only lead to an error."""
     valid: dict[str, Candidate] = {}
+    files = game_files(context, layout)
     for candidate in found:
         try:
             path = validate_root(candidate["path"], layout, context.app_id, protected, context.allowed_bases())
@@ -70,14 +73,35 @@ def _candidates(
             except InvalidRootError as error:
                 logger.info("discovery(%s): dropped patterns for %s: %s", candidate["source"], path, error)
                 include = []
+            if not include and holds_game(path, files):
+                logger.info("discovery(%s): dropped %s: holds the game and has no file patterns", candidate["source"], path)
+                continue
             valid[path] = new_candidate(
                 path, candidate["source"], candidate["note"], candidate["kind"], candidate["confidence"], include
             )
     return [valid[path] for path in collapse(list(valid))]
 
 
-def _parent_dirs(files: list[str]) -> list[str]:
-    return [str(Path(file).parent) for file in files]
+def _folder_candidates(
+    files: list[str], source: str, note: str, confidence: str, context: GameContext, layout: SteamLayout
+) -> list[Candidate]:
+    """One candidate per folder holding a found file. A folder that holds the game itself gets
+    patterns naming exactly the files found there, so only those are ever kept per player (S8)."""
+    by_folder: dict[str, list[str]] = {}
+    for file in files:
+        path = Path(file)
+        by_folder.setdefault(str(path.parent), []).append(path.name)
+    own = game_files(context, layout)
+    return [
+        new_candidate(
+            folder,
+            source,
+            note,
+            confidence=confidence,
+            include=sorted(f"/{name}" for name in set(names)) if holds_game(folder, own) else [],
+        )
+        for folder, names in by_folder.items()
+    ]
 
 
 # --- Ludusavi -------------------------------------------------------------------------------
@@ -136,7 +160,7 @@ def discover_ludusavi(context: GameContext, layout: SteamLayout, protected: Sequ
         if isinstance(entry, dict) and isinstance(entry.get("files"), dict):
             files = list(entry["files"].keys())
     note = f"Ludusavi knows this game as “{title}”."
-    proposed = [new_candidate(path, "ludusavi", note, confidence="high") for path in _parent_dirs(files)]
+    proposed = _folder_candidates(files, "ludusavi", note, "high", context, layout)
     return _candidates(proposed, layout, context, protected)
 
 
@@ -216,7 +240,7 @@ def discover_session(
     changed = changed_since_baseline(context, layout, data_dir, protected)
     baseline_path(data_dir, context.app_id).unlink(missing_ok=True)
     note = f"{len(changed)} file(s) changed here during the last session."
-    proposed = [new_candidate(path, "session", note, confidence="medium") for path in _parent_dirs(changed)]
+    proposed = _folder_candidates(changed, "session", note, "medium", context, layout)
     return _candidates(proposed, layout, context, protected)
 
 

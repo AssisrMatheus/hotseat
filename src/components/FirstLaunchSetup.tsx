@@ -8,7 +8,6 @@ import {
   ModalRoot,
   showModal,
   Spinner,
-  TextField,
   ToggleField
 } from '@decky/ui';
 import { useEffect, useState } from 'react';
@@ -62,6 +61,11 @@ const CandidateToggle = ({
       description={
         <>
           <div style={{ opacity: 0.8 }}>{tags.join(' · ')}</div>
+          {candidate.include.length > 0 && (
+            <div>
+              {m.candidateOnly({ patterns: formatPatterns(candidate.include) })}
+            </div>
+          )}
           {candidate.note !== '' && <div>{candidate.note}</div>}
         </>
       }
@@ -84,8 +88,6 @@ const SetupModal = ({
 }) => {
   const [phase, setPhase] = useState<Phase>({ kind: 'searching' });
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  // Typed patterns per folder, prefilled with what the source suggested.
-  const [patterns, setPatterns] = useState<Record<string, string>>({});
 
   useEffect(() => {
     void api.findSaves(appId, steamLanguage).then((reply) => {
@@ -98,11 +100,6 @@ const SetupModal = ({
           reply.candidates
             .filter((c) => PRESELECTED.has(c.confidence))
             .map((c) => c.path)
-        )
-      );
-      setPatterns(
-        Object.fromEntries(
-          reply.candidates.map((c) => [c.path, formatPatterns(c.include)])
         )
       );
       setPhase({ kind: 'found', result: reply });
@@ -158,34 +155,14 @@ const SetupModal = ({
         <>
           <Field label={m.setupFound()} />
           {candidates.map((candidate) => (
-            <div key={candidate.path}>
-              <CandidateToggle
-                candidate={candidate}
-                checked={selected.has(candidate.path)}
-                onChange={(on) => {
-                  toggle(candidate.path, on);
-                }}
-              />
-              {selected.has(candidate.path) && (
-                <Field
-                  childrenContainerWidth="max"
-                  description={m.setupPatternsHint()}
-                  label={m.setupPatterns()}
-                >
-                  <TextField
-                    aria-label={m.setupPatterns()}
-                    onChange={(event) => {
-                      setPatterns({
-                        ...patterns,
-                        [candidate.path]: event.target.value
-                      });
-                    }}
-                    placeholder={m.setupPatternsPlaceholder()}
-                    value={patterns[candidate.path] ?? ''}
-                  />
-                </Field>
-              )}
-            </div>
+            <CandidateToggle
+              key={candidate.path}
+              candidate={candidate}
+              checked={selected.has(candidate.path)}
+              onChange={(on) => {
+                toggle(candidate.path, on);
+              }}
+            />
           ))}
         </>
       )}
@@ -219,7 +196,9 @@ const SetupModal = ({
             disabled={selected.size === 0}
             onClick={() => {
               finish({
-                filters: filtersFor([...selected], patterns),
+                filters: filtersFor(
+                  candidates.filter((c) => selected.has(c.path))
+                ),
                 kind: 'use',
                 roots: [...selected]
               });

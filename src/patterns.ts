@@ -1,22 +1,16 @@
-// File patterns for a save folder, as typed by the player: one line in the UI, comma-separated.
-// The backend owns the syntax and validation (`hotseat.selection`); this only splits and joins.
-
-export const parsePatterns = (text: string): string[] =>
-  text
-    .split(/[,\n]/)
-    .map((pattern) => pattern.trim())
-    .filter((pattern) => pattern !== '');
+// File patterns for a save folder (`hotseat.selection`). The source that found the folder writes
+// them (the agent, or Hotseat itself from the files it saw); the player only sees them.
+import type { Candidate } from './schemas.ts';
 
 export const formatPatterns = (patterns: readonly string[]): string =>
   patterns.join(', ');
 
-/** The patterns to send for each chosen folder; a folder left empty is managed whole. */
+/** The patterns to send for the chosen folders; a folder without any is managed whole. */
 export const filtersFor = (
-  paths: readonly string[],
-  typed: Readonly<Record<string, string>>
+  chosen: readonly Pick<Candidate, 'include' | 'path'>[]
 ): Record<string, string[]> =>
   Object.fromEntries(
-    paths
-      .map((path) => [path, parsePatterns(typed[path] ?? '')] as const)
-      .filter(([, patterns]) => patterns.length > 0)
+    chosen
+      .filter((candidate) => candidate.include.length > 0)
+      .map((candidate) => [candidate.path, candidate.include])
   );

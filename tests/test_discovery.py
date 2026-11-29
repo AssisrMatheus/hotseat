@@ -5,6 +5,7 @@ from unittest import mock
 
 from hotseat import discovery
 from hotseat.errors import DiscoveryError
+from hotseat.state import new_candidate
 
 from . import fake_agents
 from .fixtures import APP_ID, SHORTCUT_ID, MachineTestCase
@@ -42,6 +43,54 @@ class DiscoveryTests(MachineTestCase):
         self.assertEqual(game["candidates"][0]["confidence"], "high")
         self.assertEqual(game["roots"], [])
         self.assertFalse(game["managed"])
+
+    def test_a_new_answer_refreshes_a_folder_that_was_already_a_candidate(self) -> None:
+        """An older search left the game folder as a candidate without patterns; the next answer's
+        patterns must reach it, not be dropped as a duplicate."""
+        install = self.machine.shortcut_install
+        entry = {"path": str(install), "include": [], "kind": "saves", "confidence": "medium",
+                 "reason": "old", "source_url": ""}  # fmt: skip
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        with self.engine.store.transaction() as state:
+            state["games"][SHORTCUT_ID]["candidates"] = [new_candidate(str(install), "agent:claude", "old")]
+        newer = {**entry, "include": ["*.usr"], "confidence": "high", "reason": "new"}
+        fake_agents.install(self.bin, "claude", fake_agents.CLAUDE, {"game": "H", "notes": "", "paths": [newer]})
+        result = self.engine.discover(SHORTCUT_ID, "agent")
+        game = self.engine.overview()["games"][SHORTCUT_ID]  # type: ignore[index]
+        self.assertEqual(len(game["candidates"]), 1)
+        self.assertEqual(game["candidates"][0]["include"], ["*.usr"])
+        self.assertEqual(game["candidates"][0]["confidence"], "high")
+        self.assertEqual(result["added"], 0)
+
+    def test_a_game_folder_without_patterns_is_never_offered(self) -> None:
+        """Invariant S8: it could never be confirmed, so it isn't a candidate at all."""
+        entry = {"path": str(self.machine.shortcut_install), "include": [], "kind": "saves",
+                 "confidence": "high", "reason": "r", "source_url": ""}  # fmt: skip
+        fake_agents.install(self.bin, "claude", fake_agents.CLAUDE, {"game": "H", "notes": "", "paths": [entry]})
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        self.engine.discover(SHORTCUT_ID, "agent")
+        self.assertEqual(self.engine.overview()["games"][SHORTCUT_ID]["candidates"], [])  # type: ignore[index]
+
+    def test_an_old_game_folder_candidate_without_patterns_is_forgotten(self) -> None:
+        install = self.machine.shortcut_install
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        with self.engine.store.transaction() as state:
+            state["games"][SHORTCUT_ID]["candidates"] = [new_candidate(str(install), "agent:claude", "old")]
+        fake_agents.install(self.bin, "claude", fake_agents.CLAUDE, {"game": "H", "notes": "", "paths": []})
+        self.engine.discover(SHORTCUT_ID, "agent")
+        self.assertEqual(self.engine.overview()["games"][SHORTCUT_ID]["candidates"], [])  # type: ignore[index]
+
+    def test_session_files_in_the_game_folder_become_patterns(self) -> None:
+        install = self.machine.shortcut_install
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        context = self.engine._context(SHORTCUT_ID, self.engine.store.read()["games"][SHORTCUT_ID])  # noqa: SLF001
+        found = discovery._folder_candidates(  # noqa: SLF001 -- the grouping under test
+            [str(install / "PLAYER.USR"), str(self.machine.shortcut_save_root / "slot0.sav")],
+            "session", "n", "medium", context, self.engine.layout,
+        )  # fmt: skip
+        include = {c["path"]: c["include"] for c in found}
+        self.assertEqual(include[str(install)], ["/PLAYER.USR"])
+        self.assertEqual(include[str(self.machine.shortcut_save_root)], [])
 
     def test_agent_patterns_for_a_game_folder_reach_the_candidate(self) -> None:
         install = self.machine.shortcut_install

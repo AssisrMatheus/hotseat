@@ -22,7 +22,7 @@ from .errors import (
     VaultError,
 )
 from .fsops import is_within, move_tree, tree_digests
-from .roots import collapse, validate_root
+from .roots import collapse, game_files, holds_game, validate_root
 from .state import (
     Candidate,
     Game,
@@ -247,20 +247,14 @@ class Engine:
             commit = self._snapshot(app_id, game, game["on_disk"] or UNASSIGNED_PROFILE, "manual backup")
         return {"ok": True, "commit": commit}
 
-    def _game_files(self, app_id: str, context: GameContext) -> list[Path]:
-        """The game's own executable and install folder, from every source that knows them."""
-        install = self.layout.install_dir_for(app_id)
-        found = [context.executable, context.install_dir, str(install) if install is not None else ""]
-        return [Path(path) for path in found if path]
-
     def _snapshot(self, app_id: str, game: Game, owner: str, reason: str) -> str | None:
         """Commit the live roots under `owner` and check the commit (invariant S1). Checked again
         here, not only when folders are confirmed: a root confirmed before that check existed, or
         a game reinstalled into a save folder, must still never be backed up whole (S8)."""
-        game_files = self._game_files(app_id, self._context(app_id, game))
+        files = game_files(self._context(app_id, game), self.layout)
         for root in game["roots"]:
             if not game["filters"].get(root):
-                _refuse_whole_game_folder(root, game_files)
+                _refuse_whole_game_folder(root, files)
         commit = self.vault.store(
             app_id, owner, game["roots"], f"{game['name']} · {owner} · {reason}", game["filters"]
         )
@@ -323,6 +317,7 @@ class Engine:
             if not game["context"]:
                 game["context"] = context.to_dict()
             added = _merge_candidates(game, found)
+            _drop_unusable_candidates(game, game_files(context, self.layout))
         return {"ok": True, "added": added, "notes": notes}
 
     def find_saves(
@@ -393,10 +388,10 @@ class Engine:
             raise InvalidRootError("Pick at least one folder.")
         patterns = {validated[path]: clean(found) for path, found in (filters or {}).items() if path in validated}
         root_filters = {root: patterns[root] for root in roots if patterns.get(root)}
-        game_files = self._game_files(app_id, context)
+        files = game_files(context, self.layout)
         for root in roots:
             if root not in root_filters:
-                _refuse_whole_game_folder(root, game_files)
+                _refuse_whole_game_folder(root, files)
         if self.is_running(app_id):
             raise GameRunningError("Close the game before changing its save folders.")
         with self.store.transaction() as state:
@@ -476,11 +471,10 @@ class Engine:
         return {"ok": True, "commit": new_commit}
 
 
-def _refuse_whole_game_folder(root: str, game_files: list[Path]) -> None:
-    """A root that holds the game itself may only be managed with file patterns: backed up or
-    swapped whole, it would copy the game's own files (thousands of them) into the vault and move
-    them into quarantine on every launch. Only saves are ever backed up (invariant S8)."""
-    if any(is_within(path.resolve(), Path(root).resolve()) for path in game_files):
+def _refuse_whole_game_folder(root: str, files: list[Path]) -> None:
+    """Backed up or swapped whole, a root holding the game would copy the game's own files
+    (thousands of them) into the vault and quarantine on every launch (invariant S8)."""
+    if holds_game(root, files):
         raise InvalidRootError(
             f"{root} holds the game itself. Add file patterns so only its save files are kept per player."
         )
@@ -500,8 +494,26 @@ def _managed(state: State, app_id: str) -> Game:
     return game
 
 
+def _drop_unusable_candidates(game: Game, files: list[Path]) -> None:
+    """Forget candidates that hold the game and have no patterns, kept from before discovery
+    dropped them: they could never be confirmed (S8)."""
+    game["candidates"] = [c for c in game["candidates"] if c["include"] or not holds_game(c["path"], files)]
+
+
 def _merge_candidates(game: Game, found: list[Candidate]) -> int:
-    known = {c["path"] for c in game["candidates"]} | set(game["roots"])
-    fresh = [c for c in found if c["path"] not in known]
-    game["candidates"].extend(fresh)
-    return len(fresh)
+    """Add new candidates and refresh known ones with the latest answer (a newer search may have
+    better patterns or notes for the same folder). Returns how many are new. Confirmed roots are
+    left alone: they're no longer candidates."""
+    known = {c["path"]: c for c in game["candidates"]}
+    roots = set(game["roots"])
+    added = 0
+    for candidate in found:
+        if candidate["path"] in roots:
+            continue
+        if candidate["path"] in known:
+            known[candidate["path"]].update(candidate)
+            continue
+        game["candidates"].append(candidate)
+        known[candidate["path"]] = candidate
+        added += 1
+    return added

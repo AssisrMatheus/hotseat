@@ -161,6 +161,9 @@ const CandidateRow = ({
       description={[
         kindLabel(candidate.kind),
         confidenceLabel(candidate.confidence),
+        candidate.include.length > 0
+          ? m.candidateOnly({ patterns: formatPatterns(candidate.include) })
+          : '',
         candidate.note
       ]
         .filter((part) => part !== '')

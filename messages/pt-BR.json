@@ -128,8 +128,6 @@
   "avatarApplied": "A foto de {name} foi atualizada.",
   "avatarPageTitle": "Escolha uma foto para {name}",
   "profileChoosePicture": "Escolher foto",
-  "setupPatterns": "Arquivos a manter nesta pasta",
-  "setupPatternsHint": "Padrões separados por vírgula, como *.sav, Saves/. Comece com ! para deixar arquivos de fora. Vazio mantém a pasta inteira.",
-  "setupPatternsPlaceholder": "A pasta inteira",
-  "rootWithPatterns": "{path} · só {patterns}"
+  "rootWithPatterns": "{path} · só {patterns}",
+  "candidateOnly": "Só estes arquivos: {patterns}"
 }

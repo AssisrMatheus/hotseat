@@ -74,9 +74,11 @@ quarantine. A root with patterns is filtered: the vault stores only the matching
 moves, copies and verifies only those, one file at a time, never touching anything else in the
 folder. Patterns let Hotseat manage games that write saves next to their executable, inside the
 install folder. `confirm_roots` refuses a whole root that contains the game's executable or
-install folder, since swapping it would move the game itself on every launch. Candidates carry
-the patterns their source suggested (`include`; the agent fills it), and setup shows them in an
-editable field per folder.
+install folder, since swapping it would move the game itself on every launch. Patterns are written by
+the source, never by the player: the agent returns them (`include`), and for Ludusavi and the
+session watch Hotseat names the exact files they found in a game folder. A game folder without
+patterns is never offered as a candidate. Setup shows a candidate's patterns read-only ("Only
+these files: …"); the CLI's `hotseat manage --include` is the manual override.
 
 ## Discovery
 

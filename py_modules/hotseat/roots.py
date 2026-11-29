@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .errors import InvalidRootError
 from .fsops import is_within
+from .context import GameContext
 from .steam import SteamLayout
 
 # Folders under a Proton prefix's user folder that hold many games' data, never one game's.
@@ -109,3 +110,17 @@ def collapse(paths: list[str]) -> list[str]:
         if not any(is_within(Path(candidate), Path(parent)) for parent in kept):
             kept.append(candidate)
     return sorted(kept)
+
+
+def game_files(context: GameContext, layout: SteamLayout) -> list[Path]:
+    """The game's own executable and install folder, from every source that knows them."""
+    install = layout.install_dir_for(context.app_id)
+    found = [context.executable, context.install_dir, str(install) if install is not None else ""]
+    return [Path(path) for path in found if path]
+
+
+def holds_game(root: str, files: Sequence[Path]) -> bool:
+    """Whether `root` contains the game itself. Such a root is only ever managed with file
+    patterns (invariant S8): whole, it would back up and swap the game's own files."""
+    return any(is_within(path.resolve(), Path(root).resolve()) for path in files)
+

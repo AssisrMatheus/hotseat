@@ -128,8 +128,6 @@
   "avatarApplied": "{name}'s picture was updated.",
   "avatarPageTitle": "Choose a picture for {name}",
   "profileChoosePicture": "Choose picture",
-  "setupPatterns": "Files to keep in this folder",
-  "setupPatternsHint": "Patterns separated by commas, like *.sav, Saves/. Start one with ! to leave files out. Empty keeps the whole folder.",
-  "setupPatternsPlaceholder": "The whole folder",
-  "rootWithPatterns": "{path} · only {patterns}"
+  "rootWithPatterns": "{path} · only {patterns}",
+  "candidateOnly": "Only these files: {patterns}"
 }
