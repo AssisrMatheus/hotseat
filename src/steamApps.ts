@@ -26,8 +26,8 @@ export const shortcutGameId = (appId: string): string =>
 export const runGameId = (appId: string): string =>
   isShortcut(appId) ? shortcutGameId(appId) : appId;
 
-/** Steam's own app store keys shortcuts by the signed id. */
-export const storeAppId = (appId: string): number => {
-  const value = BigInt(appId);
-  return Number(value >= SHORTCUT_APP_ID_MIN ? value - UINT32_RANGE : value);
-};
+/**
+ * The id Steam's `appStore` and `appDetailsStore` take: the unsigned app id, for shortcuts too.
+ * (Checked on a live client: the signed form of a shortcut's id finds nothing.)
+ */
+export const storeAppId = (appId: string): number => Number(BigInt(appId));

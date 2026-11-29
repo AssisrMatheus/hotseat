@@ -12,7 +12,12 @@ const SHORTCUT = '3123456789';
 void test('every form Steam uses for a shortcut normalises to the unsigned app id', () => {
   assert.equal(normalizeAppId(SHORTCUT), SHORTCUT);
   assert.equal(normalizeAppId(storeAppId(SHORTCUT)), SHORTCUT);
+  assert.equal(normalizeAppId(-1171510507), SHORTCUT);
   assert.equal(normalizeAppId(runGameId(SHORTCUT)), SHORTCUT);
+});
+
+void test("Steam's stores get a shortcut's unsigned id, never the signed one", () => {
+  assert.equal(storeAppId(SHORTCUT), 3123456789);
 });
 
 void test('a Steam game id passes through unchanged', () => {
