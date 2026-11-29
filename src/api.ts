@@ -52,7 +52,12 @@ export const api = {
     AddProfileSchema
   ),
   confirmRoots: rpc<
-    [appId: string, paths: string[], owner: string],
+    [
+      appId: string,
+      paths: string[],
+      owner: string,
+      filters: Record<string, string[]>
+    ],
     typeof CommitSchema
   >('confirm_roots', CommitSchema),
   discover: rpc<

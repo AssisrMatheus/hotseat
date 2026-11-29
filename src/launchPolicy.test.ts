@@ -5,6 +5,7 @@ import type { Game, Overview } from './schemas.ts';
 
 const game = (overrides: Partial<Game> = {}): Game => ({
   candidates: [],
+  filters: {},
   managed: false,
   name: 'Game',
   on_disk: null,

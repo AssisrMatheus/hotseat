@@ -65,6 +65,19 @@ The launch wrapper (`bin/hotseat run -- %command%` in a game's launch options) r
 5 around the real command. It's optional, and covers launches the frontend never sees (desktop
 mode, Decky not loaded). When the frontend already swapped, its step 3 finds nothing to do.
 
+## Save folders and file patterns
+
+A managed game has one or more save roots (`roots`) and, per root, an optional list of
+gitignore-style patterns (`filters`; syntax in `py_modules/hotseat/selection.py`). A root with
+no patterns is whole: the vault stores all of it and a swap moves the whole folder into
+quarantine. A root with patterns is filtered: the vault stores only the matching files, and a swap
+moves, copies and verifies only those, one file at a time, never touching anything else in the
+folder. Patterns let Hotseat manage games that write saves next to their executable, inside the
+install folder. `confirm_roots` refuses a whole root that contains the game's executable or
+install folder, since swapping it would move the game itself on every launch. Candidates carry
+the patterns their source suggested (`include`; the agent fills it), and setup shows them in an
+editable field per folder.
+
 ## Discovery
 
 Sources only add candidates; the owner confirms a folder with **Use**, which also asks whose saves

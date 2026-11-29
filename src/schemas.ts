@@ -23,6 +23,7 @@ export type Profile = z.infer<typeof ProfileSchema>;
 export const CONFIDENCES = ['high', 'medium', 'low', ''] as const;
 export const CandidateSchema = z.object({
   confidence: z.enum(CONFIDENCES),
+  include: z.array(z.string()),
   kind: z.enum(['saves', 'settings']),
   note: z.string(),
   path: z.string(),
@@ -33,6 +34,7 @@ export type Candidate = z.infer<typeof CandidateSchema>;
 export const SETUP_STATES = ['new', 'done', 'ignored'] as const;
 export const GameSchema = z.object({
   candidates: z.array(CandidateSchema),
+  filters: z.record(z.string(), z.array(z.string())),
   managed: z.boolean(),
   name: z.string(),
   on_disk: z.string().nullable(),

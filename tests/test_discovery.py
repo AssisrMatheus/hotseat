@@ -43,6 +43,23 @@ class DiscoveryTests(MachineTestCase):
         self.assertEqual(game["roots"], [])
         self.assertFalse(game["managed"])
 
+    def test_agent_patterns_for_a_game_folder_reach_the_candidate(self) -> None:
+        install = self.machine.shortcut_install
+        reply = {"game": "Hollow Lands", "notes": "", "paths": [
+            {"path": str(install), "include": ["*.usr", "Saves/"], "kind": "saves", "confidence": "high",
+             "reason": "r", "source_url": ""},
+            {"path": str(self.machine.shortcut_save_root), "include": ["../escape"], "kind": "saves",
+             "confidence": "high", "reason": "r", "source_url": ""},
+        ]}  # fmt: skip
+        fake_agents.install(self.bin, "claude", fake_agents.CLAUDE, reply)
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        self.engine.discover(SHORTCUT_ID, "agent")
+        game = self.engine.overview()["games"][SHORTCUT_ID]  # type: ignore[index]
+        include = {c["path"]: c["include"] for c in game["candidates"]}
+        self.assertEqual(include[str(install)], ["*.usr", "Saves/"])
+        # A pattern that could reach outside the folder is dropped; the folder stays a candidate.
+        self.assertEqual(include[str(self.machine.shortcut_save_root)], [])
+
     def test_first_launch_asks_the_agent_first_for_a_non_steam_game(self) -> None:
         reply = {"game": "Hollow Lands", "notes": "", "paths": [{"path": str(self.machine.shortcut_save_root),
                  "kind": "saves", "confidence": "high", "reason": "r", "source_url": ""}]}  # fmt: skip

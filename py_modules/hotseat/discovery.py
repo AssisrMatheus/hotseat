@@ -29,6 +29,7 @@ from .context import GameContext
 from .errors import DiscoveryError, InvalidRootError
 from .fsops import is_within
 from .roots import collapse, validate_root
+from .selection import clean
 from .state import Candidate, new_candidate
 from .steam import SteamLayout, is_shortcut
 
@@ -64,8 +65,13 @@ def _candidates(
             logger.info("discovery(%s): dropped %s: %s", candidate["source"], candidate["path"], error)
             continue
         if path not in valid:
+            try:
+                include = clean(candidate["include"])
+            except InvalidRootError as error:
+                logger.info("discovery(%s): dropped patterns for %s: %s", candidate["source"], path, error)
+                include = []
             valid[path] = new_candidate(
-                path, candidate["source"], candidate["note"], candidate["kind"], candidate["confidence"]
+                path, candidate["source"], candidate["note"], candidate["kind"], candidate["confidence"], include
             )
     return [valid[path] for path in collapse(list(valid))]
 
@@ -235,6 +241,7 @@ def discover_agent(
             " ".join(part for part in (found.reason, found.source_url) if part),
             kind=found.kind,
             confidence=found.confidence,
+            include=list(found.include),
         )
         for found in answer.paths
         if Path(found.path).exists()  # the prompt asks for verified folders; hold it to that

@@ -82,3 +82,15 @@ and uninstalling the plugin must not delete anyone's saves.
 
 Required by the RPC validation rule. It adds ~250 KB to `dist/index.js`. **Consider** `zod/mini`
 if load time in Steam's UI becomes noticeable.
+
+## 2026-11-29: File patterns per save folder, gitignore syntax
+
+Some games keep saves loose in their install folder (Captain Claw's `CLAW.USR` sits next to
+`CLAW.exe` among 14,000 game files), so a folder-only model would back up and swap the whole
+game. Each root can carry an ordered pattern list that selects files, gitignore syntax read as
+"keep": `!` deselects, the last match wins, and a leading `!` starts from "everything", which
+covers both "only these files" and "all but these" in one syntax people already know. Matching is
+case-blind, as Wine's file lookup is. Patterns are written by the stdlib matcher in
+`hotseat.selection` (no `pathspec` dependency, per the stdlib-only rule). Unfiltered roots keep
+the original whole-folder swap; filtered roots use a file-level path with the same
+quarantine-first order, so S1, S3 and S4 hold for both (`tests/test_filtered_roots.py`).

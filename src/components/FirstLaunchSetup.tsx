@@ -8,6 +8,7 @@ import {
   ModalRoot,
   showModal,
   Spinner,
+  TextField,
   ToggleField
 } from '@decky/ui';
 import { useEffect, useState } from 'react';
@@ -20,13 +21,14 @@ import {
   steamLanguage
 } from '../i18n.ts';
 import { m } from '../paraglide/messages.js';
+import { filtersFor, formatPatterns } from '../patterns.ts';
 import { type Candidate, type FindSavesResult, isOk } from '../schemas.ts';
 
 export type SetupOutcome =
   | { kind: 'cancel' }
   | { kind: 'ignore' }
   | { kind: 'play' }
-  | { kind: 'use'; roots: string[] }
+  | { filters: Record<string, string[]>; kind: 'use'; roots: string[] }
   | { kind: 'watch' };
 
 // Steam Cloud is turned off only when Hotseat is about to look after this game's saves.
@@ -82,6 +84,8 @@ const SetupModal = ({
 }) => {
   const [phase, setPhase] = useState<Phase>({ kind: 'searching' });
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Typed patterns per folder, prefilled with what the source suggested.
+  const [patterns, setPatterns] = useState<Record<string, string>>({});
 
   useEffect(() => {
     void api.findSaves(appId, steamLanguage).then((reply) => {
@@ -94,6 +98,11 @@ const SetupModal = ({
           reply.candidates
             .filter((c) => PRESELECTED.has(c.confidence))
             .map((c) => c.path)
+        )
+      );
+      setPatterns(
+        Object.fromEntries(
+          reply.candidates.map((c) => [c.path, formatPatterns(c.include)])
         )
       );
       setPhase({ kind: 'found', result: reply });
@@ -149,14 +158,34 @@ const SetupModal = ({
         <>
           <Field label={m.setupFound()} />
           {candidates.map((candidate) => (
-            <CandidateToggle
-              candidate={candidate}
-              checked={selected.has(candidate.path)}
-              key={candidate.path}
-              onChange={(on) => {
-                toggle(candidate.path, on);
-              }}
-            />
+            <div key={candidate.path}>
+              <CandidateToggle
+                candidate={candidate}
+                checked={selected.has(candidate.path)}
+                onChange={(on) => {
+                  toggle(candidate.path, on);
+                }}
+              />
+              {selected.has(candidate.path) && (
+                <Field
+                  childrenContainerWidth="max"
+                  description={m.setupPatternsHint()}
+                  label={m.setupPatterns()}
+                >
+                  <TextField
+                    aria-label={m.setupPatterns()}
+                    onChange={(event) => {
+                      setPatterns({
+                        ...patterns,
+                        [candidate.path]: event.target.value
+                      });
+                    }}
+                    placeholder={m.setupPatternsPlaceholder()}
+                    value={patterns[candidate.path] ?? ''}
+                  />
+                </Field>
+              )}
+            </div>
           ))}
         </>
       )}
@@ -189,7 +218,11 @@ const SetupModal = ({
           <DialogButton
             disabled={selected.size === 0}
             onClick={() => {
-              finish({ kind: 'use', roots: [...selected] });
+              finish({
+                filters: filtersFor([...selected], patterns),
+                kind: 'use',
+                roots: [...selected]
+              });
             }}
           >
             {m.setupUse()}

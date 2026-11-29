@@ -22,6 +22,7 @@ import {
 } from '../i18n.ts';
 import { getLastAppId } from '../lifecycle.ts';
 import { m } from '../paraglide/messages.js';
+import { formatPatterns } from '../patterns.ts';
 import {
   AGENT_CHOICES,
   AgentChoiceSchema,
@@ -147,8 +148,12 @@ const CandidateRow = ({
       title: m.pickerOwnerTitle()
     });
     if (owner === null) return;
-    const roots = [...(overview.games[appId]?.roots ?? []), candidate.path];
-    await act(api.confirmRoots(appId, roots, owner));
+    const game = overview.games[appId];
+    const roots = [...(game?.roots ?? []), candidate.path];
+    const filters = { ...game?.filters };
+    if (candidate.include.length > 0)
+      filters[candidate.path] = candidate.include;
+    await act(api.confirmRoots(appId, roots, owner, filters));
   };
   return (
     <Field
@@ -313,7 +318,17 @@ const ManagedGame = ({
     <>
       <PanelSectionRow>
         <Field
-          description={game.roots.map(shortPath).join('\n')}
+          description={game.roots
+            .map((root) => {
+              const patterns = game.filters[root] ?? [];
+              return patterns.length === 0
+                ? shortPath(root)
+                : m.rootWithPatterns({
+                    path: shortPath(root),
+                    patterns: formatPatterns(patterns)
+                  });
+            })
+            .join('\n')}
           label={
             owner === undefined
               ? m.managedRoots()

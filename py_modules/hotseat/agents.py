@@ -33,6 +33,7 @@ from typing import IO
 
 from .context import GameContext
 from .errors import DiscoveryError
+from .selection import MAX_PATTERN_LENGTH, MAX_PATTERNS
 
 logger = logging.getLogger("hotseat")
 
@@ -65,9 +66,10 @@ REPLY_SCHEMA: dict[str, object] = {
             "items": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["path", "kind", "confidence", "reason", "source_url"],
+                "required": ["path", "include", "kind", "confidence", "reason", "source_url"],
                 "properties": {
                     "path": {"type": "string"},
+                    "include": {"type": "array", "items": {"type": "string"}},
                     "kind": {"type": "string", "enum": ["saves", "settings"]},
                     "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
                     "reason": {"type": "string"},
@@ -84,6 +86,7 @@ CONFIDENCES = frozenset({"high", "medium", "low"})
 @dataclass(frozen=True)
 class FoundPath:
     path: str
+    include: tuple[str, ...]
     kind: str
     confidence: str
     reason: str
@@ -240,6 +243,13 @@ def _json_objects(text: str) -> list[object]:
     return found
 
 
+def _patterns(raw: object) -> tuple[str, ...]:
+    """The `include` list as strings; anything else becomes "the whole folder"."""
+    if not isinstance(raw, list):
+        return ()
+    return tuple(str(item)[:MAX_PATTERN_LENGTH] for item in raw[:MAX_PATTERNS] if isinstance(item, str))
+
+
 def _answer_from(obj: object) -> AgentAnswer | None:
     if not isinstance(obj, dict) or not isinstance(obj.get("paths"), list):
         return None
@@ -252,6 +262,7 @@ def _answer_from(obj: object) -> AgentAnswer | None:
         paths.append(
             FoundPath(
                 path=item["path"],
+                include=_patterns(item.get("include")),
                 kind=str(kind),
                 confidence=str(confidence),
                 reason=str(item.get("reason", ""))[:500],

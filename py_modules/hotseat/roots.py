@@ -1,8 +1,9 @@
 """Which paths may be a save root (invariant S3).
 
-A root is replaced wholesale during a swap, so a root that's too broad (a whole prefix, `AppData`,
-`~/.config`) would swap far more than one game's saves. Every candidate from every source, and
-every root the owner confirms, goes through `validate_root`.
+A root without file patterns is replaced wholesale during a swap, so a root that's too broad (a
+whole prefix, `AppData`, `~/.config`) would swap far more than one game's saves. Every candidate
+from every source, and every root the owner confirms, goes through `validate_root`. A root that
+holds the game itself also needs patterns (`Engine.confirm_roots`, `hotseat.selection`).
 """
 
 from __future__ import annotations

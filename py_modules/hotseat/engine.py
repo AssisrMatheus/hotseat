@@ -35,7 +35,8 @@ from .state import (
     validate_profile_name,
 )
 from .steam import SteamLayout, detect
-from .swap import replace_live
+from .selection import clean
+from .swap import replace_live, selection_for
 from .vault import Vault, root_key
 
 logger = logging.getLogger("hotseat")
@@ -210,7 +211,7 @@ class Engine:
             self._snapshot(app_id, game, owner, f"before launch as {profile_id}")
             if owner == profile_id:
                 return {"ok": True, "managed": True, "swapped": False}
-            replace_live(self.vault, self.data_dir, app_id, game["roots"], profile_id)
+            replace_live(self.vault, self.data_dir, app_id, game["roots"], profile_id, game["filters"])
             game["on_disk"] = profile_id
         return {"ok": True, "managed": True, "swapped": True}
 
@@ -248,10 +249,13 @@ class Engine:
 
     def _snapshot(self, app_id: str, game: Game, owner: str, reason: str) -> str | None:
         """Commit the live roots under `owner` and check the commit (invariant S1)."""
-        commit = self.vault.store(app_id, owner, game["roots"], f"{game['name']} · {owner} · {reason}")
+        commit = self.vault.store(
+            app_id, owner, game["roots"], f"{game['name']} · {owner} · {reason}", game["filters"]
+        )
         stored = self.vault.profile_dir(app_id, owner)
         for root in game["roots"]:
-            if tree_digests(Path(root)) != tree_digests(stored / root_key(root)):
+            selection = selection_for(game["filters"], root)
+            if tree_digests(Path(root), selection) != tree_digests(stored / root_key(root)):
                 raise VaultError(f"The backup of {root} doesn't match the live files.")
         if not self.vault.is_clean(app_id, owner):
             raise VaultError("The backup didn't commit cleanly.")
@@ -360,18 +364,26 @@ class Engine:
             game["setup"] = outcome
         return {"ok": True}
 
-    def confirm_roots(self, app_id: str, paths: list[str], owner: str) -> dict[str, object]:
+    def confirm_roots(
+        self, app_id: str, paths: list[str], owner: str, filters: dict[str, list[str]] | None = None
+    ) -> dict[str, object]:
         """Start (or change) managing a game. The files on disk now are `owner`'s; they're committed
-        under the old roots first, then under the new ones."""
+        under the old roots first, then under the new ones. `filters` maps a path in `paths` to the
+        patterns that pick its save files (`hotseat.selection`); a path without any is whole."""
         with self.store.locked():
             context = self._context(app_id, self.store.read()["games"].get(app_id))
         bases = context.allowed_bases()
-        validated = [validate_root(path, self.layout, app_id, self.protected_dirs(), bases) for path in paths]
-        roots = collapse(validated)
+        validated = {path: validate_root(path, self.layout, app_id, self.protected_dirs(), bases) for path in paths}
+        roots = collapse(list(validated.values()))
         if len(roots) != len(validated):
             raise InvalidRootError("Two of the folders overlap; keep only the outer one.")
         if not roots:
             raise InvalidRootError("Pick at least one folder.")
+        patterns = {validated[path]: clean(found) for path, found in (filters or {}).items() if path in validated}
+        root_filters = {root: patterns[root] for root in roots if patterns.get(root)}
+        for root in roots:
+            if root not in root_filters:
+                _refuse_whole_game_folder(root, context)
         if self.is_running(app_id):
             raise GameRunningError("Close the game before changing its save folders.")
         with self.store.transaction() as state:
@@ -380,6 +392,7 @@ class Engine:
             if game["roots"]:
                 self._snapshot(app_id, game, game["on_disk"] or UNASSIGNED_PROFILE, "before changing folders")
             game["roots"] = roots
+            game["filters"] = root_filters
             game["on_disk"] = owner
             game["setup"] = "done"
             game["candidates"] = [c for c in game["candidates"] if c["path"] not in roots]
@@ -401,6 +414,9 @@ class Engine:
                         candidate["path"] = parent
                         candidate["note"] = f"Widened from {Path(path).name}/."
                         candidate["confidence"] = "low"
+                        # Patterns were relative to the old folder; one level up they'd pick
+                        # different files.
+                        candidate["include"] = []
                 # Widening can make two candidates equal or nested; keep one entry per outer folder.
                 kept = set(collapse([c["path"] for c in game["candidates"]]))
                 unique: dict[str, Candidate] = {}
@@ -422,6 +438,7 @@ class Engine:
         with self.store.transaction() as state:
             game = _managed(state, app_id)
             game["roots"] = []
+            game["filters"] = {}
             game["on_disk"] = None
         return {"ok": True}
 
@@ -442,8 +459,18 @@ class Engine:
                 app_id, profile_id, commit, f"{game['name']} · {profile_id} · rolled back to {commit[:8]}"
             )
             if on_disk:
-                replace_live(self.vault, self.data_dir, app_id, game["roots"], profile_id)
+                replace_live(self.vault, self.data_dir, app_id, game["roots"], profile_id, game["filters"])
         return {"ok": True, "commit": new_commit}
+
+
+def _refuse_whole_game_folder(root: str, context: GameContext) -> None:
+    """A root that holds the game itself may only be managed with file patterns: swapped whole, it
+    would move the game's own files (thousands of them) into quarantine on every launch."""
+    game_files = [Path(p) for p in (context.executable, context.install_dir) if p]
+    if any(is_within(Path(path).resolve(), Path(root)) for path in game_files):
+        raise InvalidRootError(
+            f"{root} holds the game itself. Add file patterns so only its save files are kept per player."
+        )
 
 
 def _profile(state: State, profile_id: str) -> Profile:

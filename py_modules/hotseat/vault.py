@@ -10,11 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import VaultError
-from .fsops import copy_tree, remove_tree, tree_digests
+from .fsops import copy_selected, remove_tree, tree_digests
+from .selection import Selection
 
 GIT_TIMEOUT_SECONDS = 120
 ROOT_KEY_HASH_LENGTH = 12
@@ -86,20 +88,30 @@ class Vault:
         existing.update(mapping)
         target.write_text(json.dumps(existing, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
-    def store(self, app_id: str, profile_id: str, roots: list[str], message: str) -> str | None:
-        """Copy the live roots into the profile's folder and commit. Returns the new commit, or None
-        when nothing changed. Raises if the stored bytes don't match the live ones."""
+    def store(
+        self,
+        app_id: str,
+        profile_id: str,
+        roots: list[str],
+        message: str,
+        filters: Mapping[str, Sequence[str]] | None = None,
+    ) -> str | None:
+        """Copy the live roots (only their selected files, for a root with patterns) into the
+        profile's folder and commit. Returns the new commit, or None when nothing changed. Raises
+        if the stored bytes don't match the live ones."""
         self.ensure()
         self.write_roots_map(app_id, roots)
         destination = self.profile_dir(app_id, profile_id)
+        selections = {root: Selection((filters or {}).get(root, ())) for root in roots}
         for root in roots:
             folder = destination / root_key(root)
             remove_tree(folder)
-            copy_tree(Path(root), folder)
+            copy_selected(Path(root), folder, selections[root])
+        marker = {"roots": roots, "filters": {root: selections[root].patterns for root in roots if selections[root].patterns}}
         (destination / PROFILE_MARKER).parent.mkdir(parents=True, exist_ok=True)
-        (destination / PROFILE_MARKER).write_text(json.dumps({"roots": roots}, sort_keys=True) + "\n", encoding="utf-8")
+        (destination / PROFILE_MARKER).write_text(json.dumps(marker, sort_keys=True) + "\n", encoding="utf-8")
         for root in roots:
-            if tree_digests(Path(root)) != tree_digests(destination / root_key(root)):
+            if tree_digests(Path(root), selections[root]) != tree_digests(destination / root_key(root)):
                 raise VaultError(f"the vault copy of {root} does not match the live files")
         self._git("add", "-A", "--", app_id)
         status = self._git("status", "--porcelain", "--", app_id)

@@ -61,6 +61,11 @@ ${listing}
    game, recent modification times. Never report a folder you haven't seen.
 5. Pick the narrowest folder that holds all of this game's saves and nothing from another game.
    If saves and settings live in separate folders, report both and label them.
+6. Decide which files in that folder are saves. If the folder holds only this game's saves, leave
+   `include` empty: the whole folder is swapped. If it also holds anything else (the game's own
+   install folder, where some old games write saves next to the executable; caches; logs;
+   screenshots; mods), list patterns in `include` that pick only the save and settings files.
+   Hotseat refuses a folder that contains the game's executable unless `include` is set.
 
 ## Rules
 
@@ -74,15 +79,28 @@ ${listing}
 - If you can't verify anything, return an empty `paths` list and explain in `notes`. An empty
   answer is better than a guess.
 
+## `include` patterns
+
+Gitignore syntax, read as "keep these": each pattern selects files, relative to `path`.
+
+- `CLAW.USR`, `*.sav`: a name without a slash matches at any depth. Matching ignores case.
+- `Saves/`, `profiles/**/*.dat`, `/settings.ini`: a slash ties the pattern to `path`; `Saves/`
+  selects everything in that folder; `*` stays within one folder, `**` crosses folders.
+- `!pattern` removes files again; the last matching pattern wins. If the first pattern starts
+  with `!`, everything starts selected: `["!Assets/", "!*.exe", "!*.dll"]` means "all but those".
+- Prefer naming the save files (`["*.USR", "Saves/"]`) over excluding everything else. Check
+  your patterns against the files you saw: they must match every save file and no game file.
+
 ## Reply format
 
 Reply with exactly one JSON object and nothing else: no prose before or after it, no code fence.
 Hotseat reads it with a strict schema:
 
-{"game": "<the game you identified>", "paths": [{"path": "<absolute folder on this machine>", "kind": "saves", "confidence": "high", "reason": "<one sentence: what is in it and how you know>", "source_url": "<page that documents this location, or an empty string>"}], "notes": "<anything the player should know, or an empty string>"}
+{"game": "<the game you identified>", "paths": [{"path": "<absolute folder on this machine>", "include": [], "kind": "saves", "confidence": "high", "reason": "<one sentence: what is in it and how you know>", "source_url": "<page that documents this location, or an empty string>"}], "notes": "<anything the player should know, or an empty string>"}
 
 - Write `reason` and `notes` in ${language}; the player reads them. Keep `game`, paths and the
   JSON keys and values above exactly as specified.
+- `include` is a list of patterns (see above), or `[]` for the whole folder.
 - `kind` is `saves` or `settings`.
 - `confidence` is `high` (a documented location where you saw save files), `medium` (you saw
   save-like files but the location isn't documented, or it's documented but you couldn't see

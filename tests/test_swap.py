@@ -57,7 +57,7 @@ class SwapTests(MachineTestCase):
         self.machine.write_save("slot1.sav", "dad's progress")
         self.machine.write_save("profile.cfg", "dad's settings")
         _, kid = self.manage_with_two_profiles()
-        with mock.patch("hotseat.swap.copy_tree", side_effect=OSError("I/O error")):
+        with mock.patch("hotseat.swap.copy_selected", side_effect=OSError("I/O error")):
             with self.assertRaises(SwapFailedError):
                 self.engine.prepare_launch(APP_ID, kid)
         self.assertEqual(self.read(self.machine.save_root / "slot1.sav"), "dad's progress")

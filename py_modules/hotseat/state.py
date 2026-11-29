@@ -44,6 +44,7 @@ class Candidate(TypedDict):
     note: str
     kind: str  # "saves" or "settings"
     confidence: str  # "high", "medium", "low", or "" when the source doesn't say
+    include: list[str]  # patterns picking the save files inside `path`; empty means all of it
 
 
 # First-launch setup: asked on every launch while "new", until the player sets the game up ("done")
@@ -54,6 +55,8 @@ SETUP_STATES = ("new", "done", "ignored")
 class Game(TypedDict):
     name: str
     roots: list[str]
+    # Root → patterns picking its save files (`hotseat.selection`). A root not listed is whole.
+    filters: dict[str, list[str]]
     candidates: list[Candidate]
     on_disk: str | None
     setup: str
@@ -92,11 +95,18 @@ def default_settings() -> Settings:
 
 
 def new_game(name: str) -> Game:
-    return Game(name=name, roots=[], candidates=[], on_disk=None, setup="new", context={})
+    return Game(name=name, roots=[], filters={}, candidates=[], on_disk=None, setup="new", context={})
 
 
-def new_candidate(path: str, source: str, note: str, kind: str = "saves", confidence: str = "") -> Candidate:
-    return Candidate(path=path, source=source, note=note, kind=kind, confidence=confidence)
+def new_candidate(
+    path: str,
+    source: str,
+    note: str,
+    kind: str = "saves",
+    confidence: str = "",
+    include: list[str] | None = None,
+) -> Candidate:
+    return Candidate(path=path, source=source, note=note, kind=kind, confidence=confidence, include=include or [])
 
 
 def normalize(state: State) -> State:
@@ -118,6 +128,7 @@ def normalize(state: State) -> State:
         for candidate in game["candidates"]:
             candidate.setdefault("kind", "saves")
             candidate.setdefault("confidence", "")
+            candidate.setdefault("include", [])
     return state
 
 

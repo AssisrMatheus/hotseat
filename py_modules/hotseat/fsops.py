@@ -12,6 +12,8 @@ import os
 import shutil
 from pathlib import Path
 
+from .selection import EVERYTHING, Selection
+
 HASH_CHUNK_BYTES = 1024 * 1024
 
 
@@ -26,8 +28,30 @@ def file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def tree_digests(root: Path) -> dict[str, str]:
-    """Relative path → digest for every file and symlink under `root`. Empty if `root` is missing."""
+def tree_files(root: Path, selection: Selection = EVERYTHING) -> list[str]:
+    """`/`-separated relative paths of the selected files and symlinks under `root`. Symlinked
+    folders count as files and are never entered."""
+    if not root.is_dir() or root.is_symlink():
+        return []
+    found: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        base = Path(dirpath)
+        for name in list(dirnames):
+            if (base / name).is_symlink():
+                dirnames.remove(name)
+                filenames.append(name)
+        for name in filenames:
+            relative = (base / name).relative_to(root).as_posix()
+            if selection.matches(relative):
+                found.append(relative)
+    return found
+
+
+def tree_digests(root: Path, selection: Selection = EVERYTHING) -> dict[str, str]:
+    """Relative path → digest for every selected file and symlink under `root`. Empty if `root`
+    is missing."""
+    if not selection.everything:
+        return {relative: file_digest(root / relative) for relative in tree_files(root, selection)}
     if not root.exists() and not root.is_symlink():
         return {}
     result: dict[str, str] = {}
@@ -49,6 +73,35 @@ def copy_tree(source: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     if source.exists():
         shutil.copytree(source, destination, symlinks=True, dirs_exist_ok=True)
+
+
+def copy_selected(source: Path, destination: Path, selection: Selection) -> None:
+    """Copy only the selected files of `source` into `destination`, keeping their relative paths,
+    symlinks and mtimes. With no patterns this is `copy_tree`."""
+    if selection.everything:
+        copy_tree(source, destination)
+        return
+    destination.mkdir(parents=True, exist_ok=True)
+    for relative in tree_files(source, selection):
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / relative, target, follow_symlinks=False)
+
+
+def move_file(source: Path, destination: Path) -> None:
+    """Move one file or symlink, falling back to copy + verify + delete across filesystems."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(source, destination)
+        return
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+    shutil.copy2(source, destination, follow_symlinks=False)
+    if file_digest(source) != file_digest(destination):
+        destination.unlink()
+        raise OSError(f"copy of {source} to {destination} did not verify")
+    source.unlink()
 
 
 def remove_tree(path: Path) -> None:

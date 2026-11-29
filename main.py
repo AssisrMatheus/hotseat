@@ -151,8 +151,11 @@ class Plugin:
             if self.searches.get(app_id) is token:
                 del self.searches[app_id]
 
-    async def confirm_roots(self, app_id: str, paths: list[str], owner: str) -> Result:
-        return await self._call(self.engine.confirm_roots, normalize_app_id(str(app_id)), list(paths), owner)
+    async def confirm_roots(
+        self, app_id: str, paths: list[str], owner: str, filters: dict[str, list[str]] | None = None
+    ) -> Result:
+        patterns = {str(path): [str(p) for p in found] for path, found in (filters or {}).items()}
+        return await self._call(self.engine.confirm_roots, normalize_app_id(str(app_id)), list(paths), owner, patterns)
 
     async def widen_candidate(self, app_id: str, path: str) -> Result:
         return await self._call(self.engine.widen_candidate, normalize_app_id(str(app_id)), path)

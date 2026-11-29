@@ -121,7 +121,12 @@ const runSetup = async (appId: string, gameName: string) => {
     m.pickerFirstHint({ game: gameName })
   );
   if (profileId === null) return;
-  const reply = await api.confirmRoots(appId, outcome.roots, profileId);
+  const reply = await api.confirmRoots(
+    appId,
+    outcome.roots,
+    profileId,
+    outcome.filters
+  );
   void refreshOverview();
   if (!isOk(reply)) {
     showMessage(m.errorTitle(), describeError(reply));
