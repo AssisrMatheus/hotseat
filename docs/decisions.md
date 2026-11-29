@@ -2,6 +2,20 @@
 
 Newest first. Each records what was decided, why, and what would change it.
 
+## 2026-11-29: Paraglide JS for translations
+
+The owner asked for Portuguese when Steam is in Portuguese, and suggested Paraglide. It compiles
+messages to typed functions (a missing parameter is a type error), supports plurals, and keeps
+translations in plain JSON per locale. The `globalVariable` strategy fits a plugin inside Steam's
+client, which has no URL or cookie to carry a locale. Adds ~140 KB to the bundle.
+
+## 2026-11-29: Profile pictures from the Points Shop catalogue
+
+The owner wants pictures from "the same database as the Steam avatars from the store". The Points
+Shop's animated avatars are served by a public, keyless Steam web API with images on Steam's CDN.
+The API ignores search terms, so the catalogue is cached and searched locally. Only Steam CDN URLs
+are accepted, so a profile can't point the UI at an arbitrary address.
+
 ## 2026-11-28: The vault can live in a synced folder; working state stays local
 
 On the owner's machine the vault is `~/Documents/synced/saves`, inside a Syncthing folder, so every

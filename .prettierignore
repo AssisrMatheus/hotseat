@@ -6,3 +6,5 @@ CLAUDE.md
 decky.pyi
 py_modules/
 tests/
+src/paraglide/
+project.inlang/

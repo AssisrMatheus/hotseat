@@ -12,8 +12,16 @@ import {
 } from '@decky/ui';
 import { useState } from 'react';
 import { api, type DiscoverySource } from '../api.ts';
+import { turnOffCloud, useCloudState } from '../cloud.ts';
 import { displayName, gameDetails } from '../gameDetails.ts';
+import {
+  confidenceLabel,
+  describeError,
+  kindLabel,
+  steamLanguage
+} from '../i18n.ts';
 import { getLastAppId } from '../lifecycle.ts';
+import { m } from '../paraglide/messages.js';
 import {
   AGENT_CHOICES,
   AgentChoiceSchema,
@@ -22,17 +30,18 @@ import {
   type Game,
   isError,
   isOk,
-  type Overview,
-  type Profile
+  type Overview
 } from '../schemas.ts';
 import { normalizeAppId } from '../steamApps.ts';
 import { refreshOverview, useOverview } from '../store.ts';
-import { strings } from '../strings.ts';
+import { Avatar } from './Avatar.tsx';
 import { confirmAction, promptText, showMessage } from './dialogs.tsx';
 import { showHistory } from './HistoryModal.tsx';
+import { editProfile } from './ProfileEditor.tsx';
 import { pickProfile } from './ProfilePicker.tsx';
 
 const AVATAR_SMALL_PX = 44;
+const AVATAR_ICON_PX = 28;
 // Long prefix paths don't fit the panel; keep the end, which names the game's folder.
 const PATH_TAIL_SEGMENTS = 3;
 
@@ -48,34 +57,14 @@ const act = async <T extends object>(
   done?: string
 ) => {
   const result = await reply;
-  if (isError(result)) showMessage(strings.errorTitle, result.message);
-  else if (done !== undefined) showMessage(strings.errorTitle, done);
+  if (isError(result)) showMessage(m.errorTitle(), describeError(result));
+  else if (done !== undefined) showMessage(m.errorTitle(), done);
   await refreshOverview();
   return result;
 };
 
-const Avatar = ({ active, profile }: { active: boolean; profile: Profile }) => (
-  <div
-    style={{
-      alignItems: 'center',
-      background: profile.color,
-      border: `3px solid ${active ? 'white' : 'transparent'}`,
-      borderRadius: 8,
-      color: 'white',
-      display: 'flex',
-      fontSize: 20,
-      fontWeight: 600,
-      height: AVATAR_SMALL_PX,
-      justifyContent: 'center',
-      width: AVATAR_SMALL_PX
-    }}
-  >
-    {(profile.name.trim()[0] ?? '?').toUpperCase()}
-  </div>
-);
-
 const NextPlayerSection = ({ overview }: { overview: Overview }) => (
-  <PanelSection title={strings.sectionNextPlayer}>
+  <PanelSection title={m.sectionNextPlayer()}>
     <PanelSectionRow>
       <Focusable
         flow-children="horizontal"
@@ -87,11 +76,17 @@ const NextPlayerSection = ({ overview }: { overview: Overview }) => (
             onClick={() => {
               void act(api.setActiveProfile(profile.id));
             }}
-            style={{ minWidth: 0, padding: 4, width: 'auto' }}
+            style={{
+              border: `3px solid ${profile.id === overview.active_profile ? 'white' : 'transparent'}`,
+              minWidth: 0,
+              padding: 2,
+              width: 'auto'
+            }}
           >
             <Avatar
-              active={profile.id === overview.active_profile}
+              alt={profile.name}
               profile={profile}
+              size={AVATAR_SMALL_PX}
             />
           </DialogButton>
         ))}
@@ -102,36 +97,22 @@ const NextPlayerSection = ({ overview }: { overview: Overview }) => (
 
 const ProfilesSection = ({ overview }: { overview: Overview }) => {
   const add = async () => {
-    const name = await promptText(
-      strings.newProfileTitle,
-      strings.newProfileLabel
-    );
+    const name = await promptText(m.newProfileTitle(), m.newProfileLabel());
     if (name !== null) await act(api.addProfile(name));
   };
-  const remove = async (profile: Profile) => {
-    if (
-      await confirmAction(
-        strings.removeProfileTitle(profile.name),
-        strings.removeProfileBody,
-        strings.remove
-      )
-    ) {
-      await act(api.removeProfile(profile.id));
-    }
-  };
   return (
-    <PanelSection title={strings.sectionProfiles}>
+    <PanelSection title={m.sectionProfiles()}>
       {overview.profiles.map((profile) => (
         <PanelSectionRow key={profile.id}>
           <ButtonItem
-            disabled={overview.profiles.length === 1}
+            icon={<Avatar profile={profile} size={AVATAR_ICON_PX} />}
             label={profile.name}
             layout="inline"
             onClick={() => {
-              void remove(profile);
+              editProfile(profile, overview.profiles.length > 1);
             }}
           >
-            {strings.remove}
+            {m.edit()}
           </ButtonItem>
         </PanelSectionRow>
       ))}
@@ -142,7 +123,7 @@ const ProfilesSection = ({ overview }: { overview: Overview }) => {
             void add();
           }}
         >
-          {strings.addProfile}
+          {m.addProfile()}
         </ButtonItem>
       </PanelSectionRow>
     </PanelSection>
@@ -162,8 +143,8 @@ const CandidateRow = ({
     const owner = await pickProfile({
       highlight: overview.active_profile,
       profiles: overview.profiles,
-      subtitle: strings.pickerOwnerHint,
-      title: strings.pickerOwnerTitle
+      subtitle: m.pickerOwnerHint(),
+      title: m.pickerOwnerTitle()
     });
     if (owner === null) return;
     const roots = [...(overview.games[appId]?.roots ?? []), candidate.path];
@@ -173,8 +154,8 @@ const CandidateRow = ({
     <Field
       bottomSeparator="standard"
       description={[
-        strings.kindLabel[candidate.kind],
-        strings.confidenceLabel[candidate.confidence],
+        kindLabel(candidate.kind),
+        confidenceLabel(candidate.confidence),
         candidate.note
       ]
         .filter((part) => part !== '')
@@ -186,19 +167,19 @@ const CandidateRow = ({
           onClick={() => void use()}
           style={{ minWidth: 0, padding: '4px 10px' }}
         >
-          {strings.useFolder}
+          {m.useFolder()}
         </DialogButton>
         <DialogButton
           onClick={() => void act(api.widenCandidate(appId, candidate.path))}
           style={{ minWidth: 0, padding: '4px 10px' }}
         >
-          {strings.widenFolder}
+          {m.widenFolder()}
         </DialogButton>
         <DialogButton
           onClick={() => void act(api.dismissCandidate(appId, candidate.path))}
           style={{ minWidth: 0, padding: '4px 10px' }}
         >
-          {strings.dismiss}
+          {m.dismiss()}
         </DialogButton>
       </Focusable>
     </Field>
@@ -216,13 +197,12 @@ const DiscoveryButtons = ({
   const run = async (source: DiscoverySource) => {
     setBusy(true);
     await api.trackGame(appId, gameDetails(appId));
-    const reply = await api.discover(appId, source);
+    const reply = await api.discover(appId, source, steamLanguage);
     setBusy(false);
-    if (!isOk(reply)) showMessage(strings.errorTitle, reply.message);
+    if (!isOk(reply)) showMessage(m.errorTitle(), describeError(reply));
     else if (source === 'session')
-      showMessage(strings.errorTitle, strings.findSessionArmed);
-    else if (reply.added === 0)
-      showMessage(strings.errorTitle, strings.noneFound);
+      showMessage(m.errorTitle(), m.findSessionArmed());
+    else if (reply.added === 0) showMessage(m.errorTitle(), m.noneFound());
     await refreshOverview();
   };
   const agent =
@@ -233,7 +213,7 @@ const DiscoveryButtons = ({
     <>
       {busy && (
         <PanelSectionRow>
-          <Field label={strings.searching}>
+          <Field label={m.searching()}>
             <Spinner style={{ height: 24 }} />
           </Field>
         </PanelSectionRow>
@@ -245,7 +225,7 @@ const DiscoveryButtons = ({
             layout="below"
             onClick={() => void run('ludusavi')}
           >
-            {strings.findLudusavi}
+            {m.findLudusavi()}
           </ButtonItem>
         </PanelSectionRow>
       )}
@@ -256,7 +236,7 @@ const DiscoveryButtons = ({
             layout="below"
             onClick={() => void run('agent')}
           >
-            {strings.findAgent(agent)}
+            {m.findAgent({ agent })}
           </ButtonItem>
         </PanelSectionRow>
       )}
@@ -266,10 +246,32 @@ const DiscoveryButtons = ({
           layout="below"
           onClick={() => void run('session')}
         >
-          {strings.findSession}
+          {m.findSession()}
         </ButtonItem>
       </PanelSectionRow>
     </>
+  );
+};
+
+const CloudRow = ({ appId }: { appId: string }) => {
+  const cloud = useCloudState(appId);
+  if (cloud === 'unavailable' || cloud === 'unknown') return null;
+  return (
+    <PanelSectionRow>
+      {cloud === 'on' ? (
+        <ButtonItem
+          description={m.cloudOn()}
+          layout="below"
+          onClick={() => {
+            turnOffCloud(appId);
+          }}
+        >
+          {m.cloudTurnOff()}
+        </ButtonItem>
+      ) : (
+        <Field description={m.cloudOff()} />
+      )}
+    </PanelSectionRow>
   );
 };
 
@@ -288,9 +290,9 @@ const ManagedGame = ({
   const stop = async () => {
     if (
       await confirmAction(
-        strings.stopManagingTitle,
-        strings.stopManagingBody,
-        strings.stopManaging
+        m.stopManagingTitle(),
+        m.stopManagingBody(),
+        m.stopManaging()
       )
     ) {
       await act(api.unmanage(appId));
@@ -299,12 +301,12 @@ const ManagedGame = ({
   const backup = async () => {
     const reply = await api.snapshotNow(appId);
     showMessage(
-      strings.errorTitle,
+      m.errorTitle(),
       isOk(reply)
         ? reply.commit === null
-          ? strings.backupUnchanged
-          : strings.backupDone
-        : reply.message
+          ? m.backupUnchanged()
+          : m.backupDone()
+        : describeError(reply)
     );
   };
   return (
@@ -314,23 +316,21 @@ const ManagedGame = ({
           description={game.roots.map(shortPath).join('\n')}
           label={
             owner === undefined
-              ? strings.managedRoots
-              : strings.onDiskOwner(owner.name)
+              ? m.managedRoots()
+              : m.onDiskOwner({ name: owner.name })
           }
         />
       </PanelSectionRow>
-      <PanelSectionRow>
-        <Field description={strings.cloudWarning} />
-      </PanelSectionRow>
+      <CloudRow appId={appId} />
       <PanelSectionRow>
         <ButtonItem layout="below" onClick={() => void backup()}>
-          {strings.backupNow}
+          {m.backupNow()}
         </ButtonItem>
       </PanelSectionRow>
       {overview.profiles.map((profile) => (
         <PanelSectionRow key={profile.id}>
           <ButtonItem
-            label={`${strings.restorePoints}: ${profile.name}`}
+            label={`${m.restorePoints()}: ${profile.name}`}
             layout="inline"
             onClick={() => {
               showHistory({
@@ -341,13 +341,13 @@ const ManagedGame = ({
               });
             }}
           >
-            {strings.restore}
+            {m.restore()}
           </ButtonItem>
         </PanelSectionRow>
       ))}
       <PanelSectionRow>
         <ButtonItem layout="below" onClick={() => void stop()}>
-          {strings.stopManaging}
+          {m.stopManaging()}
         </ButtonItem>
       </PanelSectionRow>
     </>
@@ -363,9 +363,9 @@ const GameSection = ({
 }) => {
   if (appId === null) {
     return (
-      <PanelSection title={strings.sectionThisGame}>
+      <PanelSection title={m.sectionThisGame()}>
         <PanelSectionRow>
-          <Field description={strings.noGame} />
+          <Field description={m.noGame()} />
         </PanelSectionRow>
       </PanelSection>
     );
@@ -378,7 +378,7 @@ const GameSection = ({
       ) : (
         <>
           <PanelSectionRow>
-            <Field description={strings.notManaged} />
+            <Field description={m.notManaged()} />
           </PanelSectionRow>
           <DiscoveryButtons appId={appId} overview={overview} />
         </>
@@ -386,7 +386,7 @@ const GameSection = ({
       {game !== undefined && game.candidates.length > 0 && (
         <>
           <PanelSectionRow>
-            <Field label={strings.candidates} />
+            <Field label={m.candidates()} />
           </PanelSectionRow>
           {game.candidates.map((candidate) => (
             <PanelSectionRow key={candidate.path}>
@@ -415,7 +415,7 @@ const GamesSection = ({
   );
   if (entries.length === 0) return null;
   return (
-    <PanelSection title={strings.sectionGames}>
+    <PanelSection title={m.sectionGames()}>
       {entries.map(([appId, game]) => (
         <PanelSectionRow key={appId}>
           <ButtonItem
@@ -433,44 +433,41 @@ const GamesSection = ({
 };
 
 const SettingsSection = ({ overview }: { overview: Overview }) => (
-  <PanelSection title={strings.sectionSettings}>
+  <PanelSection title={m.sectionSettings()}>
     <PanelSectionRow>
       <DropdownItem
-        label={strings.agentLabel}
+        label={m.agentLabel()}
         onChange={(option) => {
           const parsed = AgentChoiceSchema.safeParse(option.data);
           if (parsed.success) void act(api.setAgent(parsed.data));
         }}
         rgOptions={AGENT_CHOICES.map((choice) => ({
           data: choice,
-          label: choice === 'auto' ? strings.agentAuto : choice
+          label: choice === 'auto' ? m.agentAuto() : choice
         }))}
         selectedOption={overview.settings.agent}
       />
     </PanelSectionRow>
     <PanelSectionRow>
       <ButtonItem
-        description={`${overview.vault_dir}\n${strings.vaultHint}`}
-        label={strings.vaultLabel}
+        description={`${overview.vault_dir}\n${m.vaultHint()}`}
+        label={m.vaultLabel()}
         layout="below"
         onClick={() => {
           void (async () => {
-            const path = await promptText(
-              strings.vaultLabel,
-              strings.vaultPrompt
-            );
+            const path = await promptText(m.vaultLabel(), m.vaultPrompt());
             if (path !== null) await act(api.setVaultDir(path));
           })();
         }}
       >
-        {strings.vaultChange}
+        {m.vaultChange()}
       </ButtonItem>
     </PanelSectionRow>
     <PanelSectionRow>
       <ToggleField
         checked={overview.settings.first_launch_setup}
-        description={strings.sectionFirstLaunchHint}
-        label={strings.sectionFirstLaunch}
+        description={m.sectionFirstLaunchHint()}
+        label={m.sectionFirstLaunch()}
         onChange={(checked) => {
           void act(api.setFirstLaunchSetup(checked));
         }}

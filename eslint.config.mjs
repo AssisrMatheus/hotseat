@@ -6,7 +6,14 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['dist/', 'node_modules/', '**/*.d.ts', 'py_modules/', 'tests/']
+    ignores: [
+      'dist/',
+      'node_modules/',
+      '**/*.d.ts',
+      'py_modules/',
+      'tests/',
+      'src/paraglide/'
+    ]
   },
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,

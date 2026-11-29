@@ -122,6 +122,35 @@ folder and prefixes may be outside home, so they are allowed as save-root bases 
   but shaped strictly: unknown kinds and confidences are downgraded, text is truncated, and every
   path still goes through `roots.py`.
 
+## Profiles and pictures
+
+A profile has a name, a colour and an optional picture: an image URL from Steam's Points Shop
+avatar catalogue (`avatars.py`; the backend refuses any other URL). The picture is picked on a
+full-screen page (`AvatarPickerPage.tsx`, route `/hotseat/avatar/:profileId`) shaped like
+SteamGridDB's asset picker: toolbar with search, a grid of focusable tiles, more loaded as it
+scrolls. The catalogue is fetched once a week and searched locally, installed games first.
+
+## Steam Cloud
+
+Steam Cloud keeps one save per account, so it must be off for managed games. The first-launch
+setup asks (on by default) and turns it off with Steam's own toggle when the player confirms
+folders or watches a session; the panel shows the state of a managed game and offers the same
+switch (`src/cloud.ts`).
+
+## Localization
+
+Paraglide JS compiles `messages/<locale>.json` (inlang message format) into typed functions in
+`src/paraglide/`. The locale is Steam's client language: `brazilian` and `portuguese` map to
+`pt-BR`, anything else to `en`. The agent is told to write its notes in that language too.
+
+## Generated files
+
+| File             | Generated from                   | Committed                 | Why                                         |
+| ---------------- | -------------------------------- | ------------------------- | ------------------------------------------- |
+| `src/paraglide/` | `messages/*.json` by `pnpm i18n` | No (its own `.gitignore`) | Rebuilt by build, lint, typecheck and tests |
+| `dist/`          | `src/` by `pnpm build`           | No                        | The bundle Decky loads                      |
+| `pnpm-lock.yaml` | `package.json`                   | Yes                       | Reproducible installs                       |
+
 ## RPC
 
 `src/api.ts` lists every route; `src/schemas.ts` holds the reply shapes. A reply is

@@ -4,17 +4,19 @@
   "description": "Decky plugin: per-person save profiles for games on one shared Steam account, with local history.",
   "type": "module",
   "scripts": {
-    "build": "rollup -c",
+    "build": "pnpm i18n && rollup -c",
     "watch": "rollup -c -w",
-    "lint": "eslint .",
+    "lint": "pnpm i18n && eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "pnpm i18n && tsc --noEmit",
     "test": "pnpm test:ts && pnpm test:py",
-    "test:ts": "node --test \"src/**/*.test.ts\"",
+    "test:ts": "pnpm i18n && node --test \"src/**/*.test.ts\"",
     "test:py": "python3 -m unittest discover -s tests -t .",
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test",
-    "deploy:local": "scripts/deploy-local.sh"
+    "deploy:local": "scripts/deploy-local.sh",
+    "check:i18n": "inlang check --project ./project.inlang",
+    "i18n": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide --strategy globalVariable baseLocale --no-emit-readme --silent"
   },
   "keywords": [
     "decky",
@@ -40,6 +42,8 @@
     "@decky/rollup": "^1.0.2",
     "@decky/ui": "^5.0.2",
     "@eslint/js": "^10.0.1",
+    "@inlang/cli": "^3.4.0",
+    "@inlang/paraglide-js": "^3.2.2",
     "@types/node": "^26.6.11",
     "@types/react": "19.1.1",
     "@types/react-dom": "19.1.1",

@@ -1,8 +1,9 @@
 import { DialogButton, Field, ModalRoot, showModal, Spinner } from '@decky/ui';
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
+import { describeError } from '../i18n.ts';
+import { m } from '../paraglide/messages.js';
 import { type ApiError, isOk, type RestorePoint } from '../schemas.ts';
-import { strings } from '../strings.ts';
 import { confirmAction, showMessage } from './dialogs.tsx';
 
 type Props = {
@@ -35,29 +36,23 @@ const HistoryModal = ({
   }, [appId, profileId]);
 
   const restore = async (point: RestorePoint) => {
-    if (
-      !(await confirmAction(
-        strings.restoreTitle,
-        strings.restoreBody,
-        strings.restore
-      ))
-    )
+    if (!(await confirmAction(m.restoreTitle(), m.restoreBody(), m.restore())))
       return;
     const reply = await api.restore(appId, profileId, point.commit);
     showMessage(
-      strings.errorTitle,
-      isOk(reply) ? strings.restored : reply.message
+      m.errorTitle(),
+      isOk(reply) ? m.restored() : describeError(reply)
     );
     closeModal?.();
   };
 
   return (
     <ModalRoot bAllowFullSize closeModal={closeModal}>
-      <h2>{strings.historyTitle(gameName, profileName)}</h2>
+      <h2>{m.historyTitle({ game: gameName, profile: profileName })}</h2>
       {points === null && <Spinner style={{ height: 32 }} />}
       {points !== null && !Array.isArray(points) && <div>{points.message}</div>}
       {Array.isArray(points) && points.length === 0 && (
-        <div>{strings.historyEmpty}</div>
+        <div>{m.historyEmpty()}</div>
       )}
       {Array.isArray(points) &&
         points.map((point) => (
@@ -72,7 +67,7 @@ const HistoryModal = ({
               }}
               style={{ minWidth: 120 }}
             >
-              {strings.restore}
+              {m.restore()}
             </DialogButton>
           </Field>
         ))}

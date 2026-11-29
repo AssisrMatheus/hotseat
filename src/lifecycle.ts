@@ -11,16 +11,17 @@ import { runFirstLaunchSetup } from './components/FirstLaunchSetup.tsx';
 import { pickProfile } from './components/ProfilePicker.tsx';
 import { showMessage } from './components/dialogs.tsx';
 import { displayName, gameDetails } from './gameDetails.ts';
+import { describeError, steamLanguage } from './i18n.ts';
 import {
   createPasses,
   decideLaunch,
   LAUNCH_ACTION,
   type LaunchDecision
 } from './launchPolicy.ts';
+import { m } from './paraglide/messages.js';
 import { isOk, type Overview } from './schemas.ts';
 import { normalizeAppId, runGameId } from './steamApps.ts';
 import { getCachedOverview, refreshOverview } from './store.ts';
-import { strings } from './strings.ts';
 
 const RUN_GAME_DEFAULT_PARAM = -1;
 
@@ -41,7 +42,7 @@ const startGame = (appId: string) => {
 };
 
 const toast = (body: string) => {
-  toaster.toast({ body, title: strings.pluginName });
+  toaster.toast({ body, title: m.pluginName() });
 };
 
 const pickWhoIsPlaying = async (
@@ -55,7 +56,7 @@ const pickWhoIsPlaying = async (
     highlight: overview.games[appId]?.on_disk ?? null,
     profiles: overview.profiles,
     subtitle: gameName,
-    title: strings.pickerTitle
+    title: m.pickerTitle()
   });
 };
 
@@ -74,9 +75,9 @@ const firstLaunch = async (
     return false;
   }
   if (outcome.kind === 'watch') {
-    const reply = await api.discover(appId, 'session');
+    const reply = await api.discover(appId, 'session', steamLanguage);
     await api.finishSetup(appId, 'skipped');
-    if (!isOk(reply)) toast(reply.message);
+    if (!isOk(reply)) toast(describeError(reply));
     return false;
   }
   const overview = getCachedOverview();
@@ -88,8 +89,8 @@ const firstLaunch = async (
       : await pickProfile({
           highlight: overview.active_profile,
           profiles: overview.profiles,
-          subtitle: strings.pickerOwnerHint,
-          title: strings.pickerOwnerTitle
+          subtitle: m.pickerOwnerHint(),
+          title: m.pickerOwnerTitle()
         });
   if (owner === null) {
     await api.finishSetup(appId, 'skipped');
@@ -97,7 +98,7 @@ const firstLaunch = async (
   }
   const reply = await api.confirmRoots(appId, outcome.roots, owner);
   if (!isOk(reply)) {
-    showMessage(strings.errorTitle, reply.message);
+    showMessage(m.errorTitle(), describeError(reply));
     return false;
   }
   return true;
@@ -126,14 +127,14 @@ const runIntercepted = async (
   const profileName =
     overview.profiles.find((profile) => profile.id === profileId)?.name ??
     profileId;
-  toast(strings.switchingSaves(profileName));
+  toast(m.switchingSaves({ name: profileName }));
 
   const reply = await api.prepareLaunch(appId, profileId);
   void refreshOverview();
   if (!isOk(reply)) {
     showMessage(
-      strings.launchBlockedTitle,
-      strings.launchBlocked(reply.message)
+      m.launchBlockedTitle(),
+      m.launchBlocked({ message: describeError(reply) })
     );
     return;
   }
@@ -146,12 +147,12 @@ const onGameExit = async (appId: string) => {
   const reply = await api.sessionEnded(appId);
   void refreshOverview();
   if (!isOk(reply)) {
-    toast(strings.sessionBackupFailed(reply.message));
+    toast(m.sessionBackupFailed({ message: describeError(reply) }));
     return;
   }
-  if (reply.commit !== null) toast(strings.backedUp(game.name));
+  if (reply.commit !== null) toast(m.backedUp({ game: game.name }));
   if (reply.candidates > 0)
-    toast(strings.foundCandidates(game.name, reply.candidates));
+    toast(m.foundCandidates({ game: game.name, count: reply.candidates }));
 };
 
 export const registerLifecycle = (): (() => void) => {

@@ -24,6 +24,7 @@ const overview = (
   ludusavi: false,
   ok: true,
   profiles: Array.from({ length: profiles }, (_, index) => ({
+    avatar: '',
     color: '#000',
     id: String.fromCharCode(97 + index),
     name: `P${String(index)}`

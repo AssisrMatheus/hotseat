@@ -8,14 +8,14 @@ import {
   TextField
 } from '@decky/ui';
 import { useState } from 'react';
-import { strings } from '../strings.ts';
+import { m } from '../paraglide/messages.js';
 
 export const showMessage = (title: string, body: string) => {
   showModal(
     <ConfirmModal
       bAlertDialog
       strDescription={<span style={{ whiteSpace: 'pre-wrap' }}>{body}</span>}
-      strOKButtonText={strings.close}
+      strOKButtonText={m.close()}
       strTitle={title}
     />
   );
@@ -79,7 +79,7 @@ const TextPromptModal = ({
             closeModal?.();
           }}
         >
-          {strings.save}
+          {m.save()}
         </DialogButton>
         <DialogButton
           onClick={() => {
@@ -87,7 +87,7 @@ const TextPromptModal = ({
             closeModal?.();
           }}
         >
-          {strings.cancel}
+          {m.cancel()}
         </DialogButton>
       </Focusable>
     </ModalRoot>

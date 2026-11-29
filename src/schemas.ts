@@ -12,6 +12,8 @@ const ok = <T extends z.ZodRawShape>(shape: T) =>
   z.object({ ok: z.literal(true), ...shape });
 
 export const ProfileSchema = z.object({
+  // A Steam avatar image URL, or '' for the coloured initial.
+  avatar: z.string(),
   color: z.string(),
   id: z.string(),
   name: z.string()
@@ -63,6 +65,18 @@ export const OverviewSchema = ok({
 export type Overview = z.infer<typeof OverviewSchema>;
 
 export const OkSchema = ok({});
+export const AvatarSchema = z.object({
+  appid: z.string(),
+  id: z.string(),
+  still: z.url(),
+  title: z.string(),
+  url: z.url()
+});
+export type Avatar = z.infer<typeof AvatarSchema>;
+export const AvatarSearchSchema = ok({
+  avatars: z.array(AvatarSchema),
+  total: z.number()
+});
 export const AddProfileSchema = ok({ profile: ProfileSchema });
 export const LaunchSchema = ok({ managed: z.boolean(), swapped: z.boolean() });
 export const SessionSchema = ok({

@@ -1,22 +1,33 @@
-// The "Who's playing?" screen: big avatar tiles in a row, like a streaming service's profile
-// switcher, navigable with the D-pad. Steam marks the focused element with `gpfocus`.
+// The "Who's playing?" screen: a row of profile tiles, like a streaming service's profile switcher,
+// navigable with the D-pad. Steam marks the focused element with `gpfocus`.
 import { DialogButton, Focusable, ModalRoot, showModal } from '@decky/ui';
+import { m } from '../paraglide/messages.js';
 import type { Profile } from '../schemas.ts';
-import { strings } from '../strings.ts';
+import { AVATAR_RADIUS_PX, Avatar } from './Avatar.tsx';
 
-const TILE_SIZE_PX = 132;
+const AVATAR_SIZE_PX = 92;
+const TILE_PADDING_PX = 10;
 
+// Steam's (and themes') button styles are overridden so the tile is a plain square card: the
+// picture and name sit inside it, and focus fills it white.
 const css = `
-.hotseat-picker { display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 32px 8px 16px; }
-.hotseat-picker h1 { margin: 0; font-size: 34px; font-weight: 300; letter-spacing: 0.5px; }
-.hotseat-picker .hotseat-subtitle { margin-top: -18px; opacity: 0.65; font-size: 16px; text-align: center; }
-.hotseat-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 28px; }
-.hotseat-tile.DialogButton { width: auto; min-width: 0; padding: 0; background: transparent !important; box-shadow: none; display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.hotseat-avatar { width: ${String(TILE_SIZE_PX)}px; height: ${String(TILE_SIZE_PX)}px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 60px; font-weight: 600; color: white; border: 3px solid transparent; transition: transform 120ms ease-out, border-color 120ms ease-out; }
-.hotseat-name { font-size: 18px; color: #9a9a9a; transition: color 120ms ease-out; }
-.hotseat-tile.gpfocus .hotseat-avatar, .hotseat-tile:hover .hotseat-avatar { border-color: white; transform: scale(1.06); }
-.hotseat-tile.gpfocus .hotseat-name, .hotseat-tile:hover .hotseat-name { color: white; }
-.hotseat-badge { font-size: 12px; opacity: 0.7; margin-top: -8px; }
+.hotseat-picker { display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 28px 8px 12px; }
+.hotseat-picker h1 { margin: 0; font-size: 32px; font-weight: 300; letter-spacing: 0.5px; }
+.hotseat-picker .hotseat-subtitle { margin-top: -14px; opacity: 0.65; font-size: 16px; text-align: center; }
+.hotseat-tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
+.hotseat-picker .hotseat-tile.DialogButton {
+  width: auto !important; min-width: 0 !important; height: auto !important;
+  padding: ${String(TILE_PADDING_PX)}px !important;
+  border-radius: ${String(AVATAR_RADIUS_PX + TILE_PADDING_PX / 2)}px !important;
+  background: transparent !important; box-shadow: none !important;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  transition: background-color 120ms ease-out;
+}
+.hotseat-tile .hotseat-name { font-size: 16px; line-height: 20px; color: #b8bcbf; max-width: ${String(AVATAR_SIZE_PX)}px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hotseat-tile .hotseat-badge { font-size: 11px; line-height: 14px; opacity: 0.7; }
+.hotseat-picker .hotseat-tile.DialogButton.gpfocus, .hotseat-picker .hotseat-tile.DialogButton:hover { background: white !important; }
+.hotseat-tile.gpfocus .hotseat-name, .hotseat-tile:hover .hotseat-name,
+.hotseat-tile.gpfocus .hotseat-badge, .hotseat-tile:hover .hotseat-badge { color: #16191c; }
 `;
 
 type PickerProps = {
@@ -27,8 +38,6 @@ type PickerProps = {
   subtitle: string;
   title: string;
 };
-
-const initial = (name: string) => (name.trim()[0] ?? '?').toUpperCase();
 
 const ProfilePickerModal = ({
   closeModal,
@@ -65,15 +74,10 @@ const ProfilePickerModal = ({
                 choose(profile.id);
               }}
             >
-              <div
-                className="hotseat-avatar"
-                style={{ background: profile.color }}
-              >
-                {initial(profile.name)}
-              </div>
+              <Avatar profile={profile} size={AVATAR_SIZE_PX} />
               <div className="hotseat-name">{profile.name}</div>
               {profile.id === highlight && (
-                <div className="hotseat-badge">{strings.pickerOnDisk}</div>
+                <div className="hotseat-badge">{m.pickerOnDisk()}</div>
               )}
             </DialogButton>
           ))}

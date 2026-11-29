@@ -2,8 +2,7 @@ import { callable } from '@decky/api';
 import type { z } from 'zod';
 import {
   AddProfileSchema,
-  type AgentChoice,
-  type ApiError,
+  AvatarSearchSchema,
   CommitSchema,
   DiscoverSchema,
   FindSavesSchema,
@@ -13,7 +12,9 @@ import {
   OverviewSchema,
   parseReply,
   SessionSchema,
-  WidenSchema
+  WidenSchema,
+  type AgentChoice,
+  type ApiError
 } from './schemas.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- Args is each route's declared argument tuple, given explicitly per route, the same contract as @decky/api's `callable`
@@ -55,7 +56,7 @@ export const api = {
     typeof CommitSchema
   >('confirm_roots', CommitSchema),
   discover: rpc<
-    [appId: string, source: DiscoverySource],
+    [appId: string, source: DiscoverySource, steamLanguage: string],
     typeof DiscoverSchema
   >('discover', DiscoverSchema),
   cancelSearch: rpc<[appId: string], typeof OkSchema>(
@@ -66,10 +67,10 @@ export const api = {
     'dismiss_candidate',
     OkSchema
   ),
-  findSaves: rpc<[appId: string], typeof FindSavesSchema>(
-    'find_saves',
-    FindSavesSchema
-  ),
+  findSaves: rpc<
+    [appId: string, steamLanguage: string],
+    typeof FindSavesSchema
+  >('find_saves', FindSavesSchema),
   finishSetup: rpc<
     [appId: string, outcome: 'done' | 'skipped'],
     typeof OkSchema
@@ -82,6 +83,18 @@ export const api = {
   prepareLaunch: rpc<[appId: string, profileId: string], typeof LaunchSchema>(
     'prepare_launch',
     LaunchSchema
+  ),
+  renameProfile: rpc<[profileId: string, name: string], typeof OkSchema>(
+    'rename_profile',
+    OkSchema
+  ),
+  searchAvatars: rpc<
+    [query: string, offset: number],
+    typeof AvatarSearchSchema
+  >('search_avatars', AvatarSearchSchema),
+  setProfileAvatar: rpc<[profileId: string, url: string], typeof OkSchema>(
+    'set_profile_avatar',
+    OkSchema
   ),
   removeProfile: rpc<[profileId: string], typeof OkSchema>(
     'remove_profile',
