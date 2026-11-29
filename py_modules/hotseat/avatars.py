@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from .errors import HotseatError
+from .tls import system_context
 
 logger = logging.getLogger("hotseat")
 
@@ -53,7 +54,7 @@ def _fetch_page(cursor: str) -> dict[str, object]:
     if cursor:
         params["cursor"] = cursor
     request = urllib.request.Request(f"{API_URL}?{urllib.parse.urlencode(params)}", headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:  # noqa: S310 -- fixed https URL
+    with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS, context=system_context()) as response:  # noqa: S310 -- fixed https URL
         payload = json.load(response)
     inner = payload.get("response") if isinstance(payload, dict) else None
     if not isinstance(inner, dict):
