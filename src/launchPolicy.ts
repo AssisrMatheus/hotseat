@@ -13,8 +13,8 @@ export type LaunchDecision =
 /**
  * - A managed game is always intercepted: its saves are backed up (and maybe swapped) before it
  *   starts. The picker is skipped when there's only one profile.
- * - A game Hotseat has never set up gets the first-launch setup, once: after the player finishes
- *   or skips it, the game's `setup` is no longer `new`.
+ * - A game that isn't set up gets the setup on every launch, until the player sets it up
+ *   (`done`) or picks "never for this game" (`ignored`).
  * - Everything else launches untouched, including every launch before the first overview loads.
  */
 export const decideLaunch = (

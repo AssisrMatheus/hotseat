@@ -30,7 +30,7 @@ export const CandidateSchema = z.object({
 });
 export type Candidate = z.infer<typeof CandidateSchema>;
 
-export const SETUP_STATES = ['new', 'done', 'skipped'] as const;
+export const SETUP_STATES = ['new', 'done', 'ignored'] as const;
 export const GameSchema = z.object({
   candidates: z.array(CandidateSchema),
   managed: z.boolean(),

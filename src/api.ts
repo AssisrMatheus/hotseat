@@ -71,10 +71,10 @@ export const api = {
     [appId: string, steamLanguage: string],
     typeof FindSavesSchema
   >('find_saves', FindSavesSchema),
-  finishSetup: rpc<
-    [appId: string, outcome: 'done' | 'skipped'],
-    typeof OkSchema
-  >('finish_setup', OkSchema),
+  finishSetup: rpc<[appId: string, outcome: 'ignored'], typeof OkSchema>(
+    'finish_setup',
+    OkSchema
+  ),
   getOverview: rpc<[], typeof OverviewSchema>('get_overview', OverviewSchema),
   history: rpc<[appId: string, profileId: string], typeof HistorySchema>(
     'history',

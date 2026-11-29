@@ -75,8 +75,8 @@ void test('the first launch of a game Hotseat has never seen runs setup', () => 
   );
 });
 
-void test('setup is asked once: a skipped or finished game launches untouched', () => {
-  for (const setup of ['skipped', 'done'] as const) {
+void test('a game set up or ignored launches without the setup', () => {
+  for (const setup of ['ignored', 'done'] as const) {
     assert.deepEqual(
       decideLaunch(overview(2, { '10': game({ setup }) }), '10', 'LaunchApp'),
       {

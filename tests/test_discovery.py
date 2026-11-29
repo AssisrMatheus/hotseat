@@ -55,12 +55,24 @@ class DiscoveryTests(MachineTestCase):
         ludusavi.assert_not_called()
         self.assertEqual(len(result["candidates"]), 1)  # type: ignore[arg-type]
 
-    def test_setup_is_asked_once(self) -> None:
+    def test_setup_stays_new_until_the_game_is_set_up_or_ignored(self) -> None:
         self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
         self.assertEqual(self.engine.overview()["games"][SHORTCUT_ID]["setup"], "new")  # type: ignore[index]
-        self.engine.finish_setup(SHORTCUT_ID, "skipped")
         self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
-        self.assertEqual(self.engine.overview()["games"][SHORTCUT_ID]["setup"], "skipped")  # type: ignore[index]
+        self.assertEqual(self.engine.overview()["games"][SHORTCUT_ID]["setup"], "new")  # type: ignore[index]
+        self.engine.finish_setup(SHORTCUT_ID, "ignored")
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        self.assertEqual(self.engine.overview()["games"][SHORTCUT_ID]["setup"], "ignored")  # type: ignore[index]
+
+    def test_finish_setup_only_records_ignored(self) -> None:
+        with self.assertRaises(DiscoveryError):
+            self.engine.finish_setup(SHORTCUT_ID, "skipped")
+
+    def test_a_game_skipped_by_an_older_version_is_asked_again(self) -> None:
+        self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]
+        with self.engine.store.transaction() as state:
+            state["games"][SHORTCUT_ID]["setup"] = "skipped"
+        self.assertEqual(self.engine.overview()["games"][SHORTCUT_ID]["setup"], "new")  # type: ignore[index]
 
     def test_a_non_steam_game_can_be_managed_and_swapped(self) -> None:
         self.engine.track_game(SHORTCUT_ID, self.machine.shortcut_details())  # type: ignore[arg-type]

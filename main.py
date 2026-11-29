@@ -38,6 +38,8 @@ def _wire_logging() -> None:
     if not any(isinstance(handler, _DeckyLogHandler) for handler in logger.handlers):
         logger.addHandler(_DeckyLogHandler())
     logger.setLevel(logging.INFO)
+    # Decky's root logger writes to the same file; propagating would log every line twice.
+    logger.propagate = False
 
 
 class Plugin:

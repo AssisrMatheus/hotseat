@@ -1,5 +1,6 @@
-// The one-time setup shown the first time an unconfigured game is launched: find its save
-// folders (Ludusavi, then an AI agent), let the player confirm them, then hand back to the launch.
+// The setup shown when a game that isn't set up is launched: find its save folders (Ludusavi,
+// then an AI agent), let the player confirm them, then hand back to the launch. It comes back on
+// every launch until the game is set up or the player picks "never for this game".
 import {
   DialogButton,
   Field,
@@ -22,7 +23,14 @@ import { m } from '../paraglide/messages.js';
 import { type Candidate, type FindSavesResult, isOk } from '../schemas.ts';
 
 export type SetupOutcome =
-  { kind: 'skip' } | { kind: 'use'; roots: string[] } | { kind: 'watch' };
+  | { kind: 'cancel' }
+  | { kind: 'ignore' }
+  | { kind: 'play' }
+  | { kind: 'use'; roots: string[] }
+  | { kind: 'watch' };
+
+// Steam Cloud is turned off only when Hotseat is about to look after this game's saves.
+const MANAGES_SAVES = new Set<SetupOutcome['kind']>(['use', 'watch']);
 
 type Phase =
   | { kind: 'failed'; message: string }
@@ -97,7 +105,7 @@ const SetupModal = ({
   const [disableCloud, setDisableCloud] = useState(true);
 
   const finish = (outcome: SetupOutcome) => {
-    if (outcome.kind !== 'skip' && cloud === 'on' && disableCloud)
+    if (MANAGES_SAVES.has(outcome.kind) && cloud === 'on' && disableCloud)
       turnOffCloud(appId);
     if (phase.kind === 'searching') void api.cancelSearch(appId);
     onDone(outcome);
@@ -118,7 +126,7 @@ const SetupModal = ({
     <ModalRoot
       bAllowFullSize
       closeModal={() => {
-        finish({ kind: 'skip' });
+        finish({ kind: 'cancel' });
       }}
     >
       <h2 style={{ marginTop: 0 }}>{m.setupTitle({ game: gameName })}</h2>
@@ -198,17 +206,24 @@ const SetupModal = ({
         )}
         <DialogButton
           onClick={() => {
-            finish({ kind: 'skip' });
+            finish({ kind: 'play' });
           }}
         >
           {m.setupSkip()}
+        </DialogButton>
+        <DialogButton
+          onClick={() => {
+            finish({ kind: 'ignore' });
+          }}
+        >
+          {m.setupIgnore()}
         </DialogButton>
       </Focusable>
     </ModalRoot>
   );
 };
 
-/** Run the first-launch setup. Resolves with what the player chose; closing it means "skip". */
+/** Run the setup. Resolves with what the player chose; closing it means "cancel": no launch. */
 export const runFirstLaunchSetup = (appId: string, gameName: string) =>
   new Promise<SetupOutcome>((resolve) => {
     let settled = false;
@@ -224,7 +239,7 @@ export const runFirstLaunchSetup = (appId: string, gameName: string) =>
       {
         fnOnClose: () => {
           void api.cancelSearch(appId);
-          settle({ kind: 'skip' });
+          settle({ kind: 'cancel' });
         }
       }
     );

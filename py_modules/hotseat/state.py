@@ -46,8 +46,9 @@ class Candidate(TypedDict):
     confidence: str  # "high", "medium", "low", or "" when the source doesn't say
 
 
-# First-launch setup, asked once per game: "new" until the player finishes or skips it.
-SETUP_STATES = ("new", "done", "skipped")
+# First-launch setup: asked on every launch while "new", until the player sets the game up ("done")
+# or says never to ask for it again ("ignored").
+SETUP_STATES = ("new", "done", "ignored")
 
 
 class Game(TypedDict):
@@ -110,6 +111,10 @@ def normalize(state: State) -> State:
         # A game managed before first-launch setup existed was configured by hand.
         if game["roots"] and game["setup"] == "new":
             game["setup"] = "done"
+        # "skipped" was stored by closing or skipping setup, which no longer opts a game out; only
+        # an explicit "never for this game" does.
+        if game["setup"] == "skipped":
+            game["setup"] = "new"
         for candidate in game["candidates"]:
             candidate.setdefault("kind", "saves")
             candidate.setdefault("confidence", "")

@@ -40,13 +40,15 @@ No save root may overlap the data folder or the vault, and session scans skip bo
 
 ## The launch flow
 
-0. **First launch of an unconfigured game (once).** If the game isn't managed and its `setup` is
-   still `new` (or Hotseat has never seen it), the launch is cancelled and the first-launch setup
-   runs (`FirstLaunchSetup.tsx`): the frontend sends what Steam knows about the game
-   (`gameDetails.ts`), the backend builds its context and searches (`find_saves`), and the player
-   picks folders, then says whose saves are on disk. Skipping, closing, or choosing "watch this
-   session" sets `setup` to `skipped`; confirming folders sets it to `done`. Either way it is never
-   asked again for that game. A panel toggle turns this step off.
+0. **Setup, while the game isn't set up.** If the game isn't managed and its `setup` is `new` (or
+   Hotseat has never seen it), the launch is cancelled and the setup runs
+   (`FirstLaunchSetup.tsx`): the frontend sends what Steam knows about the game (`gameDetails.ts`),
+   the backend builds its context and searches (`find_saves`), and the player picks folders. Then
+   the flow goes on to step 2: the picked player owns the saves on disk (`confirm_roots` sets
+   `setup` to `done`), so step 3 only takes the first backup. "Play without setting up" and "watch
+   this session" start the game untouched and leave `setup` at `new`, so it's asked again next
+   launch; "never for this game" sets it to `ignored`. Closing the setup cancels the launch. A
+   panel toggle turns this step off. Once a game is `done`, launches skip straight to step 1.
 1. **Play pressed.** `RegisterForGameActionStart` fires with action `LaunchApp`. If the game is
    managed (decided synchronously from the cached overview, `src/launchPolicy.ts`), the launch is
    cancelled with `CancelGameAction` before anything is awaited.

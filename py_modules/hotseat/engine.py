@@ -351,8 +351,9 @@ class Engine:
         }
 
     def finish_setup(self, app_id: str, outcome: str) -> dict[str, object]:
-        """Mark first-launch setup as answered, so it's never asked again for this game."""
-        if outcome not in ("done", "skipped"):
+        """Record "never ask for this game" (`ignored`). Setting a game up goes through
+        `confirm_roots`, which marks it `done`; anything else leaves it `new`, asked next launch."""
+        if outcome != "ignored":
             raise DiscoveryError(f"Unknown setup outcome {outcome}.")
         with self.store.transaction() as state:
             game = state["games"].setdefault(app_id, new_game(self.layout.installed_app_name(app_id) or app_id))

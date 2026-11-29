@@ -30,11 +30,15 @@ this folder read-write and something there changes it, Syncthing can drop `.sync
 inside `.git`. **Consider** making the other devices' copy receive-only, or `hotseat set-vault` on
 each machine to its own subfolder, if a second machine ever runs Hotseat.
 
-## 2026-11-28: First-launch setup, asked once per game
+## 2026-11-28: First-launch setup, asked until the game is set up
 
-The owner wants setup to happen the first time a game is opened, and only then. The answer is
-stored per game (`setup`: `done` or `skipped`), so skipping is respected forever; the panel can
-still set a game up later. A global toggle turns the prompt off.
+The owner wants setup before a game opens, whenever the game isn't set up yet. (Updated
+2026-11-29: the first version asked once and stored a close or skip as `skipped` forever, so a
+game closed out of setup by accident was never asked again.) Setup is now stored per game as
+`new`, `done` or `ignored`; only an explicit "never for this game" stops the prompt, and older
+`skipped` games read as `new`. Setup flows into the normal launch: one "who's playing?" picker,
+whose answer also owns the saves on disk, then the swap, then the game. A global toggle turns
+the prompt off.
 
 ## 2026-11-28: Agents spawned as t3code spawns them
 

@@ -47,88 +47,25 @@ const toast = (body: string) => {
 
 const pickWhoIsPlaying = async (
   overview: Overview,
-  appId: string,
-  gameName: string
+  highlight: null | string,
+  subtitle: string
 ) => {
   const [only, ...others] = overview.profiles;
   if (only !== undefined && others.length === 0) return only.id;
   return pickProfile({
-    highlight: overview.games[appId]?.on_disk ?? null,
+    highlight,
     profiles: overview.profiles,
-    subtitle: gameName,
+    subtitle,
     title: m.pickerTitle()
   });
 };
 
-/**
- * The one-time setup. Returns true when the game is now managed and the normal flow should
- * continue, false when it should just launch untouched.
- */
-const firstLaunch = async (
-  appId: string,
-  gameName: string
-): Promise<boolean> => {
-  await api.trackGame(appId, gameDetails(appId));
-  const outcome = await runFirstLaunchSetup(appId, gameName);
-  if (outcome.kind === 'skip') {
-    await api.finishSetup(appId, 'skipped');
-    return false;
-  }
-  if (outcome.kind === 'watch') {
-    const reply = await api.discover(appId, 'session', steamLanguage);
-    await api.finishSetup(appId, 'skipped');
-    if (!isOk(reply)) toast(describeError(reply));
-    return false;
-  }
-  const overview = getCachedOverview();
-  if (overview === null) return false;
-  const [only, ...others] = overview.profiles;
-  const owner =
-    only !== undefined && others.length === 0
-      ? only.id
-      : await pickProfile({
-          highlight: overview.active_profile,
-          profiles: overview.profiles,
-          subtitle: m.pickerOwnerHint(),
-          title: m.pickerOwnerTitle()
-        });
-  if (owner === null) {
-    await api.finishSetup(appId, 'skipped');
-    return false;
-  }
-  const reply = await api.confirmRoots(appId, outcome.roots, owner);
-  if (!isOk(reply)) {
-    showMessage(m.errorTitle(), describeError(reply));
-    return false;
-  }
-  return true;
-};
-
-const runIntercepted = async (
-  appId: string,
-  decision: Exclude<LaunchDecision, { kind: 'pass' }>
-) => {
-  const gameName = decision.gameName ?? displayName(appId);
-  if (decision.kind === 'setup') {
-    const managed = await firstLaunch(appId, gameName);
-    await refreshOverview();
-    if (!managed) {
-      startGame(appId);
-      return;
-    }
-  }
-  const overview = getCachedOverview();
-  if (overview === null) return;
-  const profileId =
-    decision.kind === 'prepare'
-      ? decision.profileId
-      : await pickWhoIsPlaying(overview, appId, gameName);
-  if (profileId === null) return;
-  const profileName =
-    overview.profiles.find((profile) => profile.id === profileId)?.name ??
-    profileId;
-  toast(m.switchingSaves({ name: profileName }));
-
+/** Hand the profile's saves to the game, then start it. Nothing starts if the swap failed. */
+const launchAs = async (appId: string, profileId: string) => {
+  const name =
+    getCachedOverview()?.profiles.find((profile) => profile.id === profileId)
+      ?.name ?? profileId;
+  toast(m.switchingSaves({ name }));
   const reply = await api.prepareLaunch(appId, profileId);
   void refreshOverview();
   if (!isOk(reply)) {
@@ -139,6 +76,81 @@ const runIntercepted = async (
     return;
   }
   startGame(appId);
+};
+
+/**
+ * Setup for a game that isn't set up yet, then the normal flow: who's playing, swap, start.
+ * Only "use" sets the game up; every other answer leaves it to be asked on the next launch,
+ * except "never for this game".
+ */
+const runSetup = async (appId: string, gameName: string) => {
+  await api.trackGame(appId, gameDetails(appId));
+  const outcome = await runFirstLaunchSetup(appId, gameName);
+  switch (outcome.kind) {
+    case 'cancel':
+      return;
+    case 'play':
+      startGame(appId);
+      return;
+    case 'ignore': {
+      const reply = await api.finishSetup(appId, 'ignored');
+      void refreshOverview();
+      if (!isOk(reply)) toast(describeError(reply));
+      startGame(appId);
+      return;
+    }
+    case 'watch': {
+      const reply = await api.discover(appId, 'session', steamLanguage);
+      if (!isOk(reply)) toast(describeError(reply));
+      startGame(appId);
+      return;
+    }
+    case 'use':
+      break;
+  }
+  const overview = await refreshOverview();
+  if (!isOk(overview)) {
+    showMessage(m.errorTitle(), describeError(overview));
+    return;
+  }
+  // Nobody owns the saves on disk yet: they become the picked player's, so the swap is a no-op
+  // and the launch only takes the first backup.
+  const profileId = await pickWhoIsPlaying(
+    overview,
+    overview.active_profile,
+    m.pickerFirstHint({ game: gameName })
+  );
+  if (profileId === null) return;
+  const reply = await api.confirmRoots(appId, outcome.roots, profileId);
+  void refreshOverview();
+  if (!isOk(reply)) {
+    showMessage(m.errorTitle(), describeError(reply));
+    return;
+  }
+  await launchAs(appId, profileId);
+};
+
+const runIntercepted = async (
+  appId: string,
+  decision: Exclude<LaunchDecision, { kind: 'pass' }>
+) => {
+  const gameName = decision.gameName ?? displayName(appId);
+  if (decision.kind === 'setup') {
+    await runSetup(appId, gameName);
+    return;
+  }
+  const overview = getCachedOverview();
+  if (overview === null) return;
+  const profileId =
+    decision.kind === 'prepare'
+      ? decision.profileId
+      : await pickWhoIsPlaying(
+          overview,
+          overview.games[appId]?.on_disk ?? null,
+          gameName
+        );
+  if (profileId === null) return;
+  await launchAs(appId, profileId);
 };
 
 const onGameExit = async (appId: string) => {
