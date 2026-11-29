@@ -11,6 +11,8 @@ pnpm build
 
 staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
+# mktemp makes the folder 0700; Decky reads plugins as the user, so open it up before copying.
+chmod 755 "$staging"
 cp -r dist main.py plugin.json package.json LICENSE py_modules bin "$staging/"
 find "$staging" -name __pycache__ -type d -prune -exec rm -rf {} +
 
