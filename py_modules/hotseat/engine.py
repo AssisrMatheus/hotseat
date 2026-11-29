@@ -247,8 +247,20 @@ class Engine:
             commit = self._snapshot(app_id, game, game["on_disk"] or UNASSIGNED_PROFILE, "manual backup")
         return {"ok": True, "commit": commit}
 
+    def _game_files(self, app_id: str, context: GameContext) -> list[Path]:
+        """The game's own executable and install folder, from every source that knows them."""
+        install = self.layout.install_dir_for(app_id)
+        found = [context.executable, context.install_dir, str(install) if install is not None else ""]
+        return [Path(path) for path in found if path]
+
     def _snapshot(self, app_id: str, game: Game, owner: str, reason: str) -> str | None:
-        """Commit the live roots under `owner` and check the commit (invariant S1)."""
+        """Commit the live roots under `owner` and check the commit (invariant S1). Checked again
+        here, not only when folders are confirmed: a root confirmed before that check existed, or
+        a game reinstalled into a save folder, must still never be backed up whole (S8)."""
+        game_files = self._game_files(app_id, self._context(app_id, game))
+        for root in game["roots"]:
+            if not game["filters"].get(root):
+                _refuse_whole_game_folder(root, game_files)
         commit = self.vault.store(
             app_id, owner, game["roots"], f"{game['name']} · {owner} · {reason}", game["filters"]
         )
@@ -381,9 +393,10 @@ class Engine:
             raise InvalidRootError("Pick at least one folder.")
         patterns = {validated[path]: clean(found) for path, found in (filters or {}).items() if path in validated}
         root_filters = {root: patterns[root] for root in roots if patterns.get(root)}
+        game_files = self._game_files(app_id, context)
         for root in roots:
             if root not in root_filters:
-                _refuse_whole_game_folder(root, context)
+                _refuse_whole_game_folder(root, game_files)
         if self.is_running(app_id):
             raise GameRunningError("Close the game before changing its save folders.")
         with self.store.transaction() as state:
@@ -463,11 +476,11 @@ class Engine:
         return {"ok": True, "commit": new_commit}
 
 
-def _refuse_whole_game_folder(root: str, context: GameContext) -> None:
-    """A root that holds the game itself may only be managed with file patterns: swapped whole, it
-    would move the game's own files (thousands of them) into quarantine on every launch."""
-    game_files = [Path(p) for p in (context.executable, context.install_dir) if p]
-    if any(is_within(Path(path).resolve(), Path(root)) for path in game_files):
+def _refuse_whole_game_folder(root: str, game_files: list[Path]) -> None:
+    """A root that holds the game itself may only be managed with file patterns: backed up or
+    swapped whole, it would copy the game's own files (thousands of them) into the vault and move
+    them into quarantine on every launch. Only saves are ever backed up (invariant S8)."""
+    if any(is_within(path.resolve(), Path(root).resolve()) for path in game_files):
         raise InvalidRootError(
             f"{root} holds the game itself. Add file patterns so only its save files are kept per player."
         )

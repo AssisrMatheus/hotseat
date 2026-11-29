@@ -106,3 +106,16 @@ class FilteredRootTests(MachineTestCase):
         with self.assertRaises(InvalidRootError):
             self.engine.confirm_roots(SHORTCUT_ID, [root], self.dad, {root: ["../*"]})
         self.assertFalse(self.engine.overview()["games"][SHORTCUT_ID]["managed"])  # type: ignore[index]
+
+    def test_a_whole_game_folder_is_never_backed_up(self) -> None:
+        """Invariant S8: a root holding the game, confirmed before the check existed, is refused at
+        backup time; the launch stops and nothing is copied or moved."""
+        with self.engine.store.transaction() as state:
+            game = state["games"][SHORTCUT_ID]
+            game["roots"] = [str(self.install)]
+            game["on_disk"] = self.dad
+        with self.assertRaises(InvalidRootError):
+            self.engine.prepare_launch(SHORTCUT_ID, self.kid)
+        self.assertFalse(self.engine.vault.profile_dir(SHORTCUT_ID, self.dad).exists())
+        self.assertEqual(self.read(self.install / "PLAYER.USR"), "dad's progress")
+        self.assertEqual(self.read(self.install / "Assets" / "level1.rez"), "game data")

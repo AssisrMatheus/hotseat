@@ -27,6 +27,9 @@ nothing outside a confirmed root is ever written.
 
 Test: `tests/test_engine.py::test_candidates_are_never_swapped_until_confirmed`
 
+Also, for a folder with file patterns (only the matching files are touched):
+`tests/test_filtered_roots.py::test_a_swap_never_touches_files_outside_the_patterns`
+
 ## S4. Every swap can be undone
 
 The live files a swap replaces are kept in a quarantine folder until a later swap of the same game
@@ -34,6 +37,9 @@ succeeds, beyond what the vault already holds. A swap that fails part-way puts t
 files back.
 
 Test: `tests/test_swap.py::test_failed_swap_restores_previous_live_files`
+
+Also, for a folder with file patterns: `tests/test_filtered_roots.py::test_replaced_files_are_kept_in_quarantine`,
+`test_a_failed_swap_puts_the_selected_files_back` and `test_a_swap_failing_mid_move_puts_the_moved_files_back`.
 
 ## S5. History is append-only
 
@@ -59,3 +65,17 @@ Test: `tests/test_discovery.py::test_agent_output_only_produces_candidates`
 
 Also: `tests/test_agents.py` (each agent's read-only mechanism: Claude's tool list, Codex's sandbox,
 Antigravity's ACP permission answers) and `tests/test_context.py::test_shared_folders_of_any_prefix_are_rejected`.
+
+## S8. Only saves are backed up, never the game itself
+
+Added 2026-11-29 by the owner: "everything should be safely backed up always, just in case. But:
+only the real save folders and/or the filtered files. Not the whole game."
+
+Every launch and every session end backs up the game's saves. A backup holds only the confirmed
+save folders, or, for a folder with file patterns, only its matching files. A folder that
+contains the game's executable or install folder is never backed up or swapped whole: it needs
+file patterns, and without them Hotseat refuses to confirm it and refuses to back it up, so the
+launch stops with nothing copied or moved.
+
+Tests: `tests/test_filtered_roots.py::test_a_whole_game_folder_is_never_backed_up`,
+`test_the_game_folder_cannot_be_managed_whole` and `test_only_selected_files_reach_the_vault`.
