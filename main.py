@@ -15,7 +15,7 @@ from typing import Any
 
 import decky
 
-from hotseat.agents import CancelToken
+from hotseat.agents import CancelToken, language_name
 from hotseat.engine import Engine
 from hotseat.errors import GameRunningError, HotseatError
 from hotseat.steam import normalize_app_id
@@ -66,6 +66,12 @@ class Plugin:
     async def rename_profile(self, profile_id: str, name: str) -> Result:
         return await self._call(self.engine.rename_profile, profile_id, name)
 
+    async def set_profile_avatar(self, profile_id: str, url: str) -> Result:
+        return await self._call(self.engine.set_profile_avatar, profile_id, url)
+
+    async def search_avatars(self, query: str, offset: int) -> Result:
+        return await self._call(self.engine.search_avatars, str(query), int(offset))
+
     async def remove_profile(self, profile_id: str) -> Result:
         return await self._call(self.engine.remove_profile, profile_id)
 
@@ -107,12 +113,20 @@ class Plugin:
         clean = {key: str(value) for key, value in dict(details).items() if key in allowed}
         return await self._call(self.engine.track_game, normalize_app_id(str(app_id)), clean)
 
-    async def discover(self, app_id: str, source: str) -> Result:
-        return await self._searching(normalize_app_id(str(app_id)), self.engine.discover, source)
+    async def discover(self, app_id: str, source: str, steam_language: str) -> Result:
+        language = language_name(str(steam_language))
+        return await self._searching(
+            normalize_app_id(str(app_id)),
+            lambda app, token: self.engine.discover(app, source, token, language),
+        )
 
-    async def find_saves(self, app_id: str) -> Result:
-        """First-launch search; may take minutes when an agent runs. `cancel_search` stops it."""
-        return await self._searching(normalize_app_id(str(app_id)), self.engine.find_saves)
+    async def find_saves(self, app_id: str, steam_language: str) -> Result:
+        """First-launch search; may take minutes when an agent runs. `cancel_search` stops it.
+        The agent writes its notes in Steam's language."""
+        language = language_name(str(steam_language))
+        return await self._searching(
+            normalize_app_id(str(app_id)), lambda app, token: self.engine.find_saves(app, token, language)
+        )
 
     async def cancel_search(self, app_id: str) -> Result:
         token = self.searches.get(normalize_app_id(str(app_id)))

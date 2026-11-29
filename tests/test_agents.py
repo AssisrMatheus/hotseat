@@ -99,3 +99,8 @@ class AgentTests(MachineTestCase):
                 assert answer is not None
                 self.assertEqual(answer.paths[0].path, str(self.machine.shortcut_save_root))
         self.assertIsNone(agents.parse_reply("no json at all"))
+
+    def test_the_agent_writes_its_notes_in_steams_language(self) -> None:
+        prompt = agents.render_prompt(self.context, agents.language_name("brazilian"))
+        self.assertIn("Write `reason` and `notes` in Brazilian Portuguese", prompt)
+        self.assertEqual(agents.language_name("klingon"), "English")

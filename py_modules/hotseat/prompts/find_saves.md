@@ -81,6 +81,8 @@ Hotseat reads it with a strict schema:
 
 {"game": "<the game you identified>", "paths": [{"path": "<absolute folder on this machine>", "kind": "saves", "confidence": "high", "reason": "<one sentence: what is in it and how you know>", "source_url": "<page that documents this location, or an empty string>"}], "notes": "<anything the player should know, or an empty string>"}
 
+- Write `reason` and `notes` in ${language}; the player reads them. Keep `game`, paths and the
+  JSON keys and values above exactly as specified.
 - `kind` is `saves` or `settings`.
 - `confidence` is `high` (a documented location where you saw save files), `medium` (you saw
   save-like files but the location isn't documented, or it's documented but you couldn't see

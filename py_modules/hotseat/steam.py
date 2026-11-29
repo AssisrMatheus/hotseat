@@ -88,6 +88,15 @@ class SteamLayout:
         found = self._manifest_field(app_id, "name")
         return found[1] if found else None
 
+    def installed_app_ids(self) -> set[str]:
+        found: set[str] = set()
+        for library in self.libraries:
+            for manifest in (library / "steamapps").glob("appmanifest_*.acf"):
+                app_id = manifest.stem.removeprefix("appmanifest_")
+                if app_id.isdigit():
+                    found.add(app_id)
+        return found
+
     def install_dir_for(self, app_id: str) -> Path | None:
         """`steamapps/common/<installdir>` for an installed Steam game."""
         found = self._manifest_field(app_id, "installdir")

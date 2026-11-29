@@ -35,6 +35,7 @@ class Profile(TypedDict):
     id: str
     name: str
     color: str
+    avatar: str  # a Steam avatar image URL (`avatars.is_steam_avatar_url`), or "" for the initial
 
 
 class Candidate(TypedDict):
@@ -75,7 +76,7 @@ class State(TypedDict):
 
 
 def default_state() -> State:
-    first = Profile(id=slugify(DEFAULT_PROFILE_NAME), name=DEFAULT_PROFILE_NAME, color=PROFILE_COLORS[0])
+    first = Profile(id=slugify(DEFAULT_PROFILE_NAME), name=DEFAULT_PROFILE_NAME, color=PROFILE_COLORS[0], avatar="")
     return State(
         version=STATE_VERSION,
         profiles=[first],
@@ -101,6 +102,8 @@ def normalize(state: State) -> State:
     """Fill fields added after a state file was written, so older files keep loading."""
     settings = {**default_settings(), **state.get("settings", {})}
     state["settings"] = settings  # type: ignore[typeddict-item]  # merged from the defaults above
+    for profile in state["profiles"]:
+        profile.setdefault("avatar", "")
     for game in state["games"].values():
         for key, value in new_game(game.get("name", "")).items():
             game.setdefault(key, value)  # type: ignore[misc]  # same keys as Game

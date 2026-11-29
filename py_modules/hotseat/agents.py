@@ -43,6 +43,9 @@ LISTING_MAX_ENTRIES = 300
 LISTING_DEPTH = 3
 USER_BIN_DIRS = (".local/bin", ".npm-global/bin", ".claude/local", ".bun/bin", ".cargo/bin", ".antigravity/bin")
 PROMPT_PATH = Path(__file__).parent / "prompts" / "find_saves.md"
+DEFAULT_LANGUAGE = "English"
+# Steam's language short names (SteamClient.Settings.GetCurrentLanguage) → what the agent writes in.
+LANGUAGE_NAMES = {"english": "English", "brazilian": "Brazilian Portuguese", "portuguese": "European Portuguese"}
 
 # ACP tool-call kinds Hotseat lets an agent run. Everything else (edit, delete, move, execute,
 # other) is refused. https://agentclientprotocol.com/protocol/tool-calls
@@ -209,9 +212,15 @@ def _listing(context: GameContext) -> str:
     return "\n".join(lines) or "(no known prefix)"
 
 
-def render_prompt(context: GameContext) -> str:
+def language_name(steam_language: str) -> str:
+    return LANGUAGE_NAMES.get(steam_language.lower(), DEFAULT_LANGUAGE)
+
+
+def render_prompt(context: GameContext, language: str = DEFAULT_LANGUAGE) -> str:
     facts = json.dumps(context.to_dict(), indent=2, ensure_ascii=False)
-    return Template(PROMPT_PATH.read_text(encoding="utf-8")).substitute(facts=facts, listing=_listing(context))
+    return Template(PROMPT_PATH.read_text(encoding="utf-8")).substitute(
+        facts=facts, listing=_listing(context), language=language
+    )
 
 
 # --- reading the reply ---------------------------------------------------------------------
@@ -420,7 +429,14 @@ def available(home: Path, overrides: dict[str, str]) -> list[str]:
     return [name for name in AGENT_ORDER if resolve_binary(AGENTS[name][0], home, overrides.get(name, ""))]
 
 
-def ask(kind: str, context: GameContext, home: Path, overrides: dict[str, str], token: CancelToken) -> AgentAnswer:
+def ask(
+    kind: str,
+    context: GameContext,
+    home: Path,
+    overrides: dict[str, str],
+    token: CancelToken,
+    language: str = DEFAULT_LANGUAGE,
+) -> AgentAnswer:
     if kind == "auto":
         found = available(home, overrides)
         if not found:
@@ -434,7 +450,7 @@ def ask(kind: str, context: GameContext, home: Path, overrides: dict[str, str], 
         raise DiscoveryError(f"The {kind} CLI isn't installed or isn't on PATH.")
     with tempfile.TemporaryDirectory(prefix="hotseat-agent-") as workdir:
         logger.info("asking %s about %s (%s)", kind, context.name, context.app_id)
-        output = runner(binary, render_prompt(context), Path(workdir), child_env(home), token)
+        output = runner(binary, render_prompt(context, language), Path(workdir), child_env(home), token)
     answer = parse_reply(output)
     if answer is None:
         raise DiscoveryError(f"{kind} didn't reply in the expected format.")

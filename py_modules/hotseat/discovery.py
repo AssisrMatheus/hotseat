@@ -224,9 +224,10 @@ def discover_agent(
     layout: SteamLayout,
     protected: Sequence[Path],
     token: agents.CancelToken,
+    language: str = agents.DEFAULT_LANGUAGE,
 ) -> tuple[list[Candidate], str]:
     """Ask an agent; return its validated candidates and its notes for the player."""
-    answer = agents.ask(kind, context, layout.home, overrides, token)
+    answer = agents.ask(kind, context, layout.home, overrides, token, language)
     proposed = [
         new_candidate(
             found.path,

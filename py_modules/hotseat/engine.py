@@ -10,7 +10,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
-from . import agents, discovery, running
+from . import agents, avatars, discovery, running
 from .context import GameContext, ShortcutDetails, build, from_dict
 from .errors import (
     DiscoveryError,
@@ -135,7 +135,7 @@ class Engine:
     def add_profile(self, name: str) -> dict[str, object]:
         cleaned = validate_profile_name(name)
         with self.store.transaction() as state:
-            profile = Profile(id=unique_profile_id(state, cleaned), name=cleaned, color=next_color(state))
+            profile = Profile(id=unique_profile_id(state, cleaned), name=cleaned, color=next_color(state), avatar="")
             state["profiles"].append(profile)
         return {"ok": True, "profile": profile}
 
@@ -144,6 +144,19 @@ class Engine:
         with self.store.transaction() as state:
             _profile(state, profile_id)["name"] = cleaned
         return {"ok": True}
+
+    def set_profile_avatar(self, profile_id: str, url: str) -> dict[str, object]:
+        """Set a profile's picture to a Steam avatar image, or "" for its coloured initial."""
+        if not avatars.is_steam_avatar_url(url):
+            raise InvalidProfileError("Profile pictures come from Steam's avatar catalogue.")
+        with self.store.transaction() as state:
+            _profile(state, profile_id)["avatar"] = url
+        return {"ok": True}
+
+    def search_avatars(self, query: str, offset: int = 0, limit: int = 60) -> dict[str, object]:
+        catalogue = avatars.load_catalogue(self.data_dir / "cache")
+        found, total = avatars.search(catalogue, query, self.layout.installed_app_ids(), max(0, offset), limit)
+        return {"ok": True, "avatars": found, "total": total}
 
     def remove_profile(self, profile_id: str) -> dict[str, object]:
         """Forget a profile. Its saves stay in the vault's history; nothing on disk changes."""
@@ -262,7 +275,13 @@ class Engine:
                 game["name"] = context.name
         return {"ok": True, "context": context.to_dict()}
 
-    def discover(self, app_id: str, source: str, token: agents.CancelToken | None = None) -> dict[str, object]:
+    def discover(
+        self,
+        app_id: str,
+        source: str,
+        token: agents.CancelToken | None = None,
+        language: str = agents.DEFAULT_LANGUAGE,
+    ) -> dict[str, object]:
         """Run one discovery source. Results only ever become candidates (S3, S7)."""
         with self.store.locked():
             state = self.store.read()
@@ -275,7 +294,7 @@ class Engine:
             settings = state["settings"]
             found, notes = discovery.discover_agent(
                 context, settings["agent"], settings["agent_binaries"], self.layout, self.protected_dirs(),
-                token or agents.CancelToken(),
+                token or agents.CancelToken(), language,
             )  # fmt: skip
         elif source == "session":
             count = discovery.record_baseline(context, self.layout, self.data_dir, self.protected_dirs())
@@ -290,7 +309,9 @@ class Engine:
             added = _merge_candidates(game, found)
         return {"ok": True, "added": added, "notes": notes}
 
-    def find_saves(self, app_id: str, token: agents.CancelToken | None = None) -> dict[str, object]:
+    def find_saves(
+        self, app_id: str, token: agents.CancelToken | None = None, language: str = agents.DEFAULT_LANGUAGE
+    ) -> dict[str, object]:
         """First-launch search: the best source first, the next one only if it found nothing.
         Steam games try Ludusavi (fast, exact) before an agent; non-Steam games, which Ludusavi
         can only match by title, go to the agent first."""
@@ -309,7 +330,7 @@ class Engine:
                 break
             tried.append(source)
             try:
-                result = self.discover(app_id, source, token)
+                result = self.discover(app_id, source, token, language)
             except DiscoveryError as error:
                 errors.append(f"{source}: {error}")
                 continue
