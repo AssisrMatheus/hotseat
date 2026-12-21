@@ -10,11 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
-from collections.abc import Mapping, Sequence
+import tempfile
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import VaultError
+from .errors import NoSavesError, VaultError
 from .fsops import copy_selected, remove_tree, tree_digests
 from .selection import Selection
 
@@ -37,6 +39,15 @@ def root_key(live_path: str) -> str:
     """Stable folder name for a live root, independent of the order roots were confirmed in."""
     digest = hashlib.sha256(live_path.encode("utf-8")).hexdigest()[:ROOT_KEY_HASH_LENGTH]
     return f"r-{digest}"
+
+
+def _write_marker(folder: Path, selections: Mapping[str, Selection]) -> None:
+    marker = {
+        "roots": list(selections),
+        "filters": {root: sel.patterns for root, sel in selections.items() if sel.patterns},
+    }
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / PROFILE_MARKER).write_text(json.dumps(marker, sort_keys=True) + "\n", encoding="utf-8")
 
 
 class Vault:
@@ -107,21 +118,83 @@ class Vault:
             folder = destination / root_key(root)
             remove_tree(folder)
             copy_selected(Path(root), folder, selections[root])
-        marker = {"roots": roots, "filters": {root: selections[root].patterns for root in roots if selections[root].patterns}}
-        (destination / PROFILE_MARKER).parent.mkdir(parents=True, exist_ok=True)
-        (destination / PROFILE_MARKER).write_text(json.dumps(marker, sort_keys=True) + "\n", encoding="utf-8")
+        _write_marker(destination, selections)
         for root in roots:
             if tree_digests(Path(root), selections[root]) != tree_digests(destination / root_key(root)):
                 raise VaultError(f"the vault copy of {root} does not match the live files")
-        self._git("add", "-A", "--", app_id)
-        status = self._git("status", "--porcelain", "--", app_id)
+        return self._commit_paths(message, f"{app_id}/roots.json", f"{app_id}/{profile_id}")
+
+    def _commit_paths(self, message: str, *paths: str) -> str | None:
+        # A game's .gitignore must never exclude a selected save from its restore point.
+        self._git("add", "-A", "-f", "--", *paths)
+        status = self._git("status", "--porcelain", "--", *paths)
         if not status.stdout.strip():
             return None
-        self._git("commit", "-q", "-m", message, "--", app_id)
+        self._git("commit", "-q", "-m", message, "--", *paths)
         return self.head()
 
+    @contextmanager
+    def moving_saves(
+        self,
+        app_id: str,
+        source: str,
+        target: str,
+        roots: list[str],
+        filters: Mapping[str, Sequence[str]],
+        message: str,
+    ) -> Iterator[Path]:
+        """Commit both profiles together. Keep their previous trees until the live handoff succeeds."""
+        selections = {root: Selection(filters.get(root, ())) for root in roots}
+        origin = self.profile_dir(app_id, source)
+        destination = self.profile_dir(app_id, target)
+        if not self.has_profile_data(app_id, source):
+            raise NoSavesError("The source profile has no saves to move for this game.")
+        if not self.is_clean(app_id, source) or not self.is_clean(app_id, target):
+            raise VaultError("The vault has uncommitted changes. Check the backups before moving saves.")
+        paths = (f"{app_id}/{source}", f"{app_id}/{target}")
+        expected = {
+            root_key(root): tree_digests(origin / root_key(root), selection)
+            for root, selection in selections.items()
+        }
+        if not any(expected.values()):
+            raise NoSavesError("The source profile has no saves to move for this game.")
+
+        # Keep removed roots in their original profiles. Only the current roots and their
+        # marker participate, even if an earlier restore point used different folders or filters.
+        with tempfile.TemporaryDirectory(dir=self.path, prefix=".move-") as temporary:
+            held = Path(temporary)
+            staging_started = False
+            try:
+                with ExitStack() as undo:
+                    for folder in (origin, destination):
+                        before = held / folder.name
+                        before.mkdir()
+                        for key in (*expected, PROFILE_MARKER):
+                            path = folder / key
+                            if path.exists() or path.is_symlink():
+                                path.rename(before / key)
+                                undo.callback((before / key).rename, path)
+                            undo.callback(remove_tree, path)
+                        _write_marker(folder, selections)
+
+                    for root, selection in selections.items():
+                        key = root_key(root)
+                        copy_selected(held / source / key, destination / key, selection)
+                        if tree_digests(destination / key) != expected[key]:
+                            raise VaultError(f"The moved copy of {root} doesn't match the source.")
+                    staging_started = True
+                    self._commit_paths(message, *paths)
+                    yield held
+                    undo.pop_all()
+            except Exception:
+                # A failed swap after the commit needs an append-only reversal. If staging
+                # failed earlier, adding the restored files just clears the partial index.
+                if staging_started:
+                    self._commit_paths(f"Cancelled move · {source} to {target}", *paths)
+                raise
+
     def is_clean(self, app_id: str, profile_id: str) -> bool:
-        status = self._git("status", "--porcelain", "--", f"{app_id}/{profile_id}")
+        status = self._git("status", "--porcelain", "--ignored", "--", f"{app_id}/{profile_id}")
         return not status.stdout.strip()
 
     def head(self) -> str:

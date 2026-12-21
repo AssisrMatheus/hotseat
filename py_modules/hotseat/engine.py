@@ -258,11 +258,7 @@ class Engine:
         commit = self.vault.store(
             app_id, owner, game["roots"], f"{game['name']} · {owner} · {reason}", game["filters"]
         )
-        stored = self.vault.profile_dir(app_id, owner)
-        for root in game["roots"]:
-            selection = selection_for(game["filters"], root)
-            if tree_digests(Path(root), selection) != tree_digests(stored / root_key(root)):
-                raise VaultError(f"The backup of {root} doesn't match the live files.")
+        _verify_live(game, self.vault.profile_dir(app_id, owner))
         if not self.vault.is_clean(app_id, owner):
             raise VaultError("The backup didn't commit cleanly.")
         return commit
@@ -450,6 +446,39 @@ class Engine:
             game["on_disk"] = None
         return {"ok": True}
 
+    def move_saves(self, app_id: str, source: str, target: str) -> dict[str, object]:
+        """Explicitly hand one game's complete current save to a different profile."""
+        with self.store.locked():
+            state = self.store.read()
+            game = _managed(state, app_id)
+            _profile(state, source)
+            _profile(state, target)
+            if source == target:
+                raise InvalidProfileError("Choose a different profile to receive the saves.")
+            if self.is_running(app_id):
+                raise GameRunningError("Close the game before moving saves.")
+
+            owner = game["on_disk"]
+            vault = self.vault
+            if owner == source or owner == target:
+                self._snapshot(app_id, game, owner, f"before moving saves from {source} to {target}")
+            with vault.moving_saves(
+                app_id, source, target, game["roots"], game["filters"],
+                f"{game['name']} · moved saves from {source} to {target}",
+            ) as previous:
+                # Sync tools or a launch outside Hotseat can change live files during a long copy.
+                if self.is_running(app_id):
+                    raise GameRunningError("Close the game before moving saves.")
+                if owner == source or owner == target:
+                    _verify_live(game, previous / owner)
+                if owner == source:
+                    # The exact incoming bytes are already live. Only their owner changes.
+                    game["on_disk"] = target
+                    self.store.write(state)
+                elif owner == target:
+                    replace_live(vault, self.data_dir, app_id, game["roots"], target, game["filters"])
+        return {"ok": True}
+
     # --- rollback ---------------------------------------------------------------------------
 
     def restore(self, app_id: str, profile_id: str, commit: str) -> dict[str, object]:
@@ -469,6 +498,13 @@ class Engine:
             if on_disk:
                 replace_live(self.vault, self.data_dir, app_id, game["roots"], profile_id, game["filters"])
         return {"ok": True, "commit": new_commit}
+
+
+def _verify_live(game: Game, stored: Path) -> None:
+    for root in game["roots"]:
+        selection = selection_for(game["filters"], root)
+        if tree_digests(Path(root), selection) != tree_digests(stored / root_key(root)):
+            raise VaultError(f"The backup of {root} doesn't match the live files.")
 
 
 def _refuse_whole_game_folder(root: str, files: list[Path]) -> None:

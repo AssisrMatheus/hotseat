@@ -41,6 +41,7 @@ const ERROR_MESSAGES = {
   InvalidProfileError: m.errorInvalidProfileError,
   InvalidResponse: m.errorInvalidResponse,
   InvalidRootError: m.errorInvalidRootError,
+  NoSavesError: m.errorNoSavesError,
   ProfileNotFoundError: m.errorProfileNotFoundError,
   RpcFailed: m.errorRpcFailed,
   StateLockedError: m.errorStateLockedError,

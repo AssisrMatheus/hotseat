@@ -91,7 +91,12 @@ def replace_live(
         raise SwapFailedError(
             "The swap failed and your previous save files were put back. Nothing was lost."
         ) from error
-    prune_quarantine(data_dir, app_id)
+    # Once verified, the live swap is complete. Reporting a cleanup failure as a failed
+    # swap would roll back vault ownership while leaving the new files on disk.
+    try:
+        prune_quarantine(data_dir, app_id)
+    except OSError:
+        logger.warning("Could not prune quarantine for %s", app_id, exc_info=True)
     return quarantine
 
 

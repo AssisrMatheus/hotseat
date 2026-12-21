@@ -40,6 +40,7 @@ bin/hotseat status
 bin/hotseat discover <app_id> ludusavi
 bin/hotseat manage <app_id> <path>... --owner <profile_id>
 bin/hotseat history <app_id> <profile_id>
+bin/hotseat move-saves <app_id> <source_profile_id> <target_profile_id> --confirm
 ```
 
 `bin/hotseat` uses the real state under `~/.local/share/hotseat/`. Set `HOME` to a scratch folder

@@ -80,6 +80,19 @@ session watch Hotseat names the exact files they found in a game folder. A game 
 patterns is never offered as a candidate. Setup shows a candidate's patterns read-only ("Only
 these files: …"); the CLI's `hotseat manage --include` is the manual override.
 
+## Moving saves between profiles
+
+A [confirmed move](decisions.md#2026-12-21-explicit-save-transfers-between-profiles) holds the
+state lock and requires the game to be closed. If either player owns the live files, Hotseat
+takes a verified snapshot under that owner. An offline player's current vault copy already has a
+restore point. Hotseat refuses an empty source and applies the current roots and filters when
+copying into the destination.
+
+When the source owns the live files, only the on-disk owner changes. When the recipient owns
+them, the usual quarantine swap installs the incoming files. A third player's live files stay in
+place. The vault keeps the previous trees through this handoff so it can undo a failed swap or
+ownership change by appending a reversal.
+
 ## Discovery
 
 Sources only add candidates; the owner confirms a folder with **Use**, which also asks whose saves

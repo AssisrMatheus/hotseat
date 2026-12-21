@@ -283,6 +283,65 @@ const CloudRow = ({ appId }: { appId: string }) => {
   );
 };
 
+const MoveSavesRow = ({
+  appId,
+  game,
+  overview
+}: {
+  appId: string;
+  game: Game;
+  overview: Overview;
+}) => {
+  const [moving, setMoving] = useState(false);
+  const { profiles } = overview;
+  if (profiles.length < 2) return null;
+
+  const move = async () => {
+    const sourceId = await pickProfile({
+      highlight: game.on_disk,
+      profiles,
+      subtitle: game.name,
+      title: m.moveSource()
+    });
+    const source = profiles.find((profile) => profile.id === sourceId);
+    if (source === undefined) return;
+
+    const recipients = profiles.filter((profile) => profile.id !== source.id);
+    const targetId = await pickProfile({
+      highlight: game.on_disk,
+      profiles: recipients,
+      subtitle: m.moveFrom({ game: game.name, source: source.name }),
+      title: m.moveTarget()
+    });
+    const target = recipients.find((profile) => profile.id === targetId);
+    if (target === undefined) return;
+
+    const names = { game: game.name, source: source.name, target: target.name };
+    if (
+      !(await confirmAction(
+        m.moveTitle(names),
+        m.moveBody(names),
+        m.moveSaves()
+      ))
+    )
+      return;
+    setMoving(true);
+    try {
+      await act(api.moveSaves(appId, source.id, target.id), m.moveDone(names));
+    } finally {
+      setMoving(false);
+    }
+  };
+
+  return (
+    <PanelSectionRow>
+      <ButtonItem disabled={moving} layout="below" onClick={() => void move()}>
+        {moving ? m.movingSaves() : m.moveSaves()}
+      </ButtonItem>
+    </PanelSectionRow>
+  );
+};
+
 const ManagedGame = ({
   appId,
   game,
@@ -345,6 +404,7 @@ const ManagedGame = ({
           {m.backupNow()}
         </ButtonItem>
       </PanelSectionRow>
+      <MoveSavesRow appId={appId} game={game} overview={overview} />
       {overview.profiles.map((profile) => (
         <PanelSectionRow key={profile.id}>
           <ButtonItem

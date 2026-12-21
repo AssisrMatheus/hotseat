@@ -99,6 +99,14 @@ def main() -> int:
     find.add_argument("app_id")
     backup = sub.add_parser("backup", help="back up a game's saves now")
     backup.add_argument("app_id")
+    move = sub.add_parser("move-saves", help="move a game's saves to another profile")
+    move.add_argument("app_id")
+    move.add_argument("source")
+    move.add_argument("target")
+    move.add_argument(
+        "--confirm", action="store_true", required=True,
+        help="replace the target's saves after backup and leave the source with a fresh start",
+    )
     history = sub.add_parser("history")
     history.add_argument("app_id")
     history.add_argument("profile")
@@ -126,6 +134,7 @@ def main() -> int:
         "discover": lambda: engine.discover(args.app_id, args.source),
         "find": lambda: engine.find_saves(args.app_id),
         "backup": lambda: engine.snapshot_now(args.app_id),
+        "move-saves": lambda: engine.move_saves(args.app_id, args.source, args.target),
         "history": lambda: engine.history(args.app_id, args.profile),
         "restore": lambda: engine.restore(args.app_id, args.profile, args.commit),
     }

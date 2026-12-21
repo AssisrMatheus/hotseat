@@ -2,6 +2,16 @@
 
 Newest first. Each records what was decided, why, and what would change it.
 
+## 2026-12-21: Explicit save transfers between profiles
+
+The owner approved an exception to [S6](invariants/save-safety.md#s6-a-profiles-save-is-only-ever-written-from-that-profiles-own-session)
+for a confirmed move of one game's saves. The panel asks for both players and confirmation.
+The CLI requires `--confirm`. Session backups still always go to the on-disk owner.
+
+A move replaces the destination's current save so slots or settings from two players cannot mix.
+Each profile keeps its own history. A new commit records the transfer and the source's fresh
+start together. See [the move tests](../tests/test_move_saves.py).
+
 ## 2026-11-29: Paraglide JS for translations
 
 The owner asked for Portuguese when Steam is in Portuguese, and suggested Paraglide. It compiles

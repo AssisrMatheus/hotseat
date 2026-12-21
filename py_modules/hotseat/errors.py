@@ -35,6 +35,12 @@ class InvalidRootError(HotseatError):
     name = "InvalidRootError"
 
 
+class NoSavesError(HotseatError):
+    """No selected files to transfer from the chosen profile."""
+
+    name = "NoSavesError"
+
+
 class VaultError(HotseatError):
     """A git operation on the vault failed."""
 

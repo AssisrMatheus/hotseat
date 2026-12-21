@@ -85,6 +85,10 @@ export const api = {
     'history',
     HistorySchema
   ),
+  moveSaves: rpc<
+    [appId: string, source: string, target: string],
+    typeof OkSchema
+  >('move_saves', OkSchema),
   prepareLaunch: rpc<[appId: string, profileId: string], typeof LaunchSchema>(
     'prepare_launch',
     LaunchSchema

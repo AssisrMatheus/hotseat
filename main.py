@@ -166,6 +166,9 @@ class Plugin:
     async def unmanage(self, app_id: str) -> Result:
         return await self._call(self.engine.unmanage, normalize_app_id(str(app_id)))
 
+    async def move_saves(self, app_id: str, source: str, target: str) -> Result:
+        return await self._call(self.engine.move_saves, normalize_app_id(str(app_id)), source, target)
+
     async def history(self, app_id: str, profile_id: str) -> Result:
         return await self._call(self.engine.history, normalize_app_id(str(app_id)), profile_id)
 
