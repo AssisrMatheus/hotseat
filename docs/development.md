@@ -9,6 +9,21 @@ Python tests. Run the Python tests on Decky's interpreter version too:
 uv run --no-project --python 3.11 python -m unittest discover -s tests -t .
 ```
 
+## Upgrading to Decky 4
+
+Use this build with [Decky 4](https://github.com/SteamDeckHomebrew/decky-loader/releases/tag/v4.0.0)
+and Steam's ES module client. The [UI 5 migration](https://github.com/SteamDeckHomebrew/decky-frontend-lib/blob/main/CHANGELOG.md)
+dropped the older webpack client. For a machine still using that client, upgrade Steam and Decky
+together before installing this build.
+
+Hotseat follows [Decky 4's frontend dependencies](https://github.com/SteamDeckHomebrew/decky-loader/blob/v4.0.0/frontend/package.json)
+for panel and module discovery. Keep `api_version` at 1 in the plugin manifest. The frontend
+connection version is negotiated by `@decky/api`. Reinstalling the plugin leaves the existing
+state and vault in place. No save conversion or folder setup is needed for an upgrade.
+
+After upgrading, check that the panel opens, the avatar picker opens and returns, and the
+launch picker and exit backup still work with a test game.
+
 ## Try it on this machine
 
 ```bash
